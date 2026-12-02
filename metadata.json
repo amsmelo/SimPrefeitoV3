@@ -2,5 +2,7 @@
   "name": "SimPrefeito",
   "description": "Simulador urbano isométrico e jogo educativo de gestão fiscal municipal brasileira (PPA, LDO, LOA, LRF e Constituição Federal).",
   "requestFramePermissions": [],
-  "majorCapabilities": []
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

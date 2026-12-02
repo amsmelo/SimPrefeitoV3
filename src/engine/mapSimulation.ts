@@ -1,21 +1,46 @@
-import { BUILDING_BY_ID, PPA_DIMENSION_META, PUBLIC_POLICIES } from '../data/catalog';
+import {
+  BUILDING_BY_ID,
+  BUILDING_CATALOG,
+  POLICY_INTENSITY_META,
+  PPA_DIMENSION_META,
+  PUBLIC_POLICIES,
+} from '../data/catalog';
 import {
   AlertItem,
+  BudgetCalendarState,
   BuildingSize,
+  CityPulseItem,
   GameState,
   GRID_SIZE,
   LdoState,
+  PolicyIntensity,
   PpaDimension,
+  PpaPlan,
   PpaProgram,
   PrivateZoneType,
   TileData,
 } from '../types/game';
+import {
+  createInitialBudgetCalendar,
+  createRestrictiveLdo,
+  isPpaDiscountSuspended,
+  LDO_DEADLINE_MONTH,
+  LOA_DEADLINE_MONTH,
+  PPA_DEADLINE_MONTH,
+} from './budgetCalendar';
+import {
+  createInitialPulseFeed,
+  createLegislativePulseItem,
+  generateMonthlyPulseItems,
+} from './cityPulseEngine';
+import { evaluateMonthlyCrisis } from './crisisManager';
 import {
   calculateCityMetrics,
   calculateFiscalBreakdown,
   CONSTITUTIONAL_EDUCATION_MIN,
   CONSTITUTIONAL_HEALTH_MIN,
 } from './fiscalEngine';
+import { getEffectiveBuildingCost, getGovernabilityProfile } from './politicsEngine';
 import { MONTH_NAMES } from '../utils/format';
 
 // Orthogonal directions: N (y-1), E (x+1), S (y+1), W (x-1)
@@ -123,38 +148,65 @@ export function validateBuildingPlacement(
   x: number,
   y: number,
   specId: string
-): { valid: boolean; reason?: string; isBridge?: boolean; isUpgrade?: boolean } {
+): {
+  valid: boolean;
+  reason?: string;
+  isBridge?: boolean;
+  isUpgrade?: boolean;
+  inPpa?: boolean;
+  remaining?: number;
+  baseCost?: number;
+  effectiveCost?: number;
+} {
   const spec = BUILDING_BY_ID[specId];
   if (!spec) return { valid: false, reason: 'Obra inválida.' };
   if (!inBounds(x, y)) return { valid: false, reason: 'Fora do mapa.' };
 
-  // Check PPA balance
-  const ppaProg = state.ppa[spec.ppaDimension];
-  const ppaAvailable = ppaProg.ceiling4Years - ppaProg.executed;
-  if (ppaAvailable < spec.capex) {
+  if (state.budgetCalendar.duodecimoActive) {
     return {
       valid: false,
-      reason: `Saldo insuficiente no PPA (${ppaProg.label}). Remaneje no Gabinete → PPA.`,
+      reason:
+        'Regime de Duodécimos ativo (LOA atrasada): novas obras bloqueadas até aprovar a LOA no Gabinete → LOA.',
     };
   }
 
-  // Check LRF Excedido / Cash
-  if (state.cash < spec.capex) {
+  const discountSuspended = isPpaDiscountSuspended(state);
+  const { inPpa, remaining, baseCost, effectiveCost } = getEffectiveBuildingCost(
+    state.ppaActive,
+    specId,
+    discountSuspended
+  );
+
+  // Check LRF Excedido / Cash against effective cost (100% if in PPA, 135% if outside PPA or PPA late)
+  if (state.cash < effectiveCost) {
     if (state.fiscal.lrfStatus === 'Excedido') {
       return {
         valid: false,
+        inPpa,
+        remaining,
+        baseCost,
+        effectiveCost,
         reason: 'Caixa insuficiente e operações de crédito bloqueadas (LRF Excedido > 54%).',
       };
     }
     return {
       valid: false,
-      reason: 'Caixa municipal insuficiente para empenhar esta despesa de capital.',
+      inPpa,
+      remaining,
+      baseCost,
+      effectiveCost,
+      reason: inPpa
+        ? 'Caixa municipal insuficiente para empenhar esta obra do PPA.'
+        : discountSuspended
+          ? 'Caixa insuficiente: PPA em atraso suspendeu o desconto de planejamento (+35%).'
+          : 'Caixa insuficiente para o custo emergencial (+35% fora do PPA).',
     };
   }
 
   // Road placement rules
   if (spec.category === 'viario') {
-    return validateRoadPlacement(state.grid, x, y, spec.size);
+    const roadCheck = validateRoadPlacement(state.grid, x, y, spec.size);
+    return { ...roadCheck, inPpa, remaining, baseCost, effectiveCost };
   }
 
   const tile = state.grid[y][x];
@@ -174,7 +226,7 @@ export function validateBuildingPlacement(
     };
   }
 
-  return { valid: true };
+  return { valid: true, inPpa, remaining, baseCost, effectiveCost };
 }
 
 export function recomputeCoverageAndLandValue(grid: TileData[][]): void {
@@ -266,29 +318,129 @@ export function recomputeCoverageAndLandValue(grid: TileData[][]): void {
   }
 }
 
-export function createInitialPpa(): Record<PpaDimension, PpaProgram> {
-  const ceilings: Record<PpaDimension, number> = {
-    saude: 3_200_000,
-    educacao: 2_800_000,
-    saneamento: 2_400_000,
-    energia: 2_000_000,
-    mobilidade: 1_400_000,
-    lazer: 1_200_000,
-    seguranca: 900_000,
-    social: 900_000,
+export function createInheritedPpaPlan(): PpaPlan {
+  return {
+    title: 'PPA Herdado da Gestão Anterior',
+    origin: 'inherited',
+    validPeriodLabel: 'Ano 1 (último ano do plano anterior)',
+    buildingTargets: {
+      viario_P: 12,
+      viario_M: 4,
+      saude_P: 1,
+      educacao_P: 1,
+      agua_P: 1,
+      esgoto_P: 1,
+      energia_P: 1,
+      lazer_P: 1,
+    },
+    buildingExecuted: {},
+    policyTargets: {
+      farmacia_basica: true,
+      reforco_contraturno: true,
+      iluminacao_led: true,
+      sala_empreendedor: true,
+      circuito_cultural: true,
+    },
+    policyExecuted: {},
+    offPlanExecutions: 0,
   };
+}
 
+export function createDefaultNewPpaDraft(): PpaPlan {
+  return {
+    title: 'Novo PPA Municipal (Anos 2–4 + Próx. Gestão)',
+    origin: 'authored',
+    validPeriodLabel: 'Anos 2, 3 e 4 (+ Ano 1 seguinte)',
+    buildingTargets: {
+      viario_P: 16,
+      viario_M: 6,
+      viario_G: 0,
+      saude_P: 1,
+      saude_M: 1,
+      saude_G: 0,
+      educacao_P: 1,
+      educacao_M: 1,
+      educacao_G: 0,
+      agua_P: 1,
+      agua_M: 1,
+      agua_G: 0,
+      esgoto_P: 1,
+      esgoto_M: 1,
+      esgoto_G: 0,
+      energia_P: 0,
+      energia_M: 1,
+      energia_G: 0,
+      lazer_P: 2,
+      lazer_M: 1,
+      lazer_G: 0,
+    },
+    buildingExecuted: {},
+    policyTargets: {
+      prevencao_vigilancia: true,
+      inclusao_aee: true,
+      guarda_municipal: true,
+      qualificacao_profissional: true,
+      circuito_cultural: true,
+    },
+    policyExecuted: {},
+    offPlanExecutions: 0,
+  };
+}
+
+export function createEmergencyFallbackPpa(): PpaPlan {
+  return {
+    title: 'PPA Prorrogado de Emergência',
+    origin: 'emergency',
+    validPeriodLabel: 'Anos 2–4 (Plano restrito — envie seu PPA)',
+    buildingTargets: {
+      viario_P: 6,
+      saude_P: 1,
+      educacao_P: 1,
+      agua_P: 1,
+      lazer_P: 1,
+    },
+    buildingExecuted: {},
+    policyTargets: {
+      sala_empreendedor: true,
+    },
+    policyExecuted: {},
+    offPlanExecutions: 0,
+  };
+}
+
+export function deriveDimensionTotalsFromPlan(plan: PpaPlan): Record<PpaDimension, PpaProgram> {
   const result = {} as Record<PpaDimension, PpaProgram>;
   (Object.keys(PPA_DIMENSION_META) as PpaDimension[]).forEach((dim) => {
     result[dim] = {
       dimension: dim,
       label: PPA_DIMENSION_META[dim].label,
       description: PPA_DIMENSION_META[dim].description,
-      ceiling4Years: ceilings[dim],
+      ceiling4Years: 0,
       executed: 0,
     };
   });
+
+  for (const spec of BUILDING_CATALOG) {
+    const qty = Math.max(0, plan.buildingTargets[spec.id] ?? 0);
+    const done = Math.max(0, plan.buildingExecuted[spec.id] ?? 0);
+    result[spec.ppaDimension].ceiling4Years += qty * spec.capex;
+    result[spec.ppaDimension].executed += Math.min(done, qty) * spec.capex;
+  }
+
+  for (const policy of PUBLIC_POLICIES) {
+    if (plan.policyTargets[policy.id]) {
+      result[policy.dimension].ceiling4Years += policy.setupCost;
+      if (plan.policyExecuted[policy.id]) {
+        result[policy.dimension].executed += policy.setupCost;
+      }
+    }
+  }
+
   return result;
+}
+
+export function createInitialPpa(): Record<PpaDimension, PpaProgram> {
+  return deriveDimensionTotalsFromPlan(createInheritedPpaPlan());
 }
 
 export function createInitialLdo(year = 1): LdoState {
@@ -340,10 +492,11 @@ function createStarterGrid(): TileData[][] {
     grid.push(row);
   }
 
-  // Organic continuous meandering river (2 tiles wide, gentle curve, straight crossing near y = 9..12)
+  // Organic continuous meandering river across 36x36 (2 tiles wide, gentle curve, straight central crossing y=10..18)
   const riverCenterX = [
-    17, 17, 16, 16, 15, 15, 15, 15, 15, 15, 15, 15,
-    14, 14, 14, 13, 13, 12, 12, 11, 11, 10, 10, 9,
+    24, 24, 24, 23, 23, 23, 22, 22, 22, 22, 21, 21,
+    21, 21, 21, 21, 21, 21, 21, 20, 20, 20, 19, 19,
+    19, 18, 18, 18, 17, 17, 17, 16, 16, 16, 15, 15,
   ];
   for (let y = 0; y < GRID_SIZE; y++) {
     const cx = riverCenterX[y];
@@ -355,28 +508,28 @@ function createStarterGrid(): TileData[][] {
     }
   }
 
-  // Starter connected road network (entry road on west border x=0, y=10)
-  grid[10][0].isEntryRoad = true;
-  // Main East-West avenue crossing the river with an iconic starter bridge!
-  for (let x = 0; x <= 18; x++) {
-    const t = grid[10][x];
-    t.roadSize = x <= 13 ? 'M' : 'P';
+  // Starter connected road network centered on the 36x36 map (state highway entry on west border x=0, y=16)
+  grid[16][0].isEntryRoad = true;
+  // Main East-West avenue crossing the river via starter bridge into the east bank
+  for (let x = 0; x <= 25; x++) {
+    const t = grid[16][x];
+    t.roadSize = x <= 22 ? 'M' : 'P';
     t.isBridge = t.terrain === 'river';
   }
-  // North-South collector streets on the west bank
-  for (let y = 6; y <= 14; y++) {
-    grid[y][5].roadSize = 'P';
-    grid[y][9].roadSize = 'P';
-    grid[y][12].roadSize = 'P';
+  // North-South collector streets on the central-west bank
+  for (let y = 12; y <= 20; y++) {
+    grid[y][11].roadSize = 'P';
+    grid[y][15].roadSize = 'P';
+    grid[y][18].roadSize = 'P';
   }
-  // Cross streets forming cozy civic blocks
-  for (let x = 5; x <= 12; x++) {
-    grid[6][x].roadSize = 'P';
-    grid[14][x].roadSize = 'P';
+  // Cross streets forming cozy civic blocks in the heart of the 36x36 territory
+  for (let x = 11; x <= 18; x++) {
+    grid[12][x].roadSize = 'P';
+    grid[20][x].roadSize = 'P';
   }
   // Small starter branch on the east bank across the bridge
-  for (let y = 8; y <= 12; y++) {
-    grid[y][18].roadSize = 'P';
+  for (let y = 14; y <= 18; y++) {
+    grid[y][25].roadSize = 'P';
   }
 
   const placePublic = (x: number, y: number, specId: string) => {
@@ -411,38 +564,38 @@ function createStarterGrid(): TileData[][] {
     };
   };
 
-  // Starter Public Facilities (as requested: 1 UBS, 1 Escola, 1 Reservatório de Água, 1 Subestação + 1 Praça)
-  placePublic(7, 9, 'saude_P');      // Posto de Saúde UBS
-  placePublic(10, 9, 'educacao_M');  // Escola Municipal
-  placePublic(6, 7, 'agua_P');       // Reservatório Elevado de Água
-  placePublic(11, 13, 'energia_P');  // Subestação Municipal
-  placePublic(8, 11, 'lazer_P');     // Praça Arborizada Central
+  // Starter Public Facilities (1 UBS, 1 Escola, 1 Reservatório de Água, 1 Subestação + 1 Praça)
+  placePublic(13, 15, 'saude_P');      // Posto de Saúde UBS
+  placePublic(16, 15, 'educacao_M');   // Escola Municipal
+  placePublic(12, 13, 'agua_P');       // Reservatório Elevado de Água
+  placePublic(17, 19, 'energia_P');    // Subestação Municipal
+  placePublic(14, 17, 'lazer_P');      // Praça Arborizada Central
 
   // Starter Private Neighborhoods (Houses, Shops, Light Industries)
   // Houses
-  placePrivate(6, 9, 'residential', 'P', 0);
-  placePrivate(6, 11, 'residential', 'P', 1);
-  placePrivate(7, 11, 'residential', 'M', 2);
-  placePrivate(6, 13, 'residential', 'P', 0);
-  placePrivate(7, 13, 'residential', 'P', 1);
-  placePrivate(8, 13, 'residential', 'P', 2);
-  placePrivate(7, 7, 'residential', 'P', 0);
-  placePrivate(8, 7, 'residential', 'M', 1);
-  placePrivate(10, 7, 'residential', 'P', 2);
-  placePrivate(11, 7, 'residential', 'P', 0);
-  placePrivate(4, 9, 'residential', 'P', 1);
-  placePrivate(4, 11, 'residential', 'P', 2);
-  placePrivate(17, 9, 'residential', 'P', 0); // East bank pioneer home
+  placePrivate(12, 15, 'residential', 'P', 0);
+  placePrivate(12, 17, 'residential', 'P', 1);
+  placePrivate(13, 17, 'residential', 'M', 2);
+  placePrivate(12, 19, 'residential', 'P', 0);
+  placePrivate(13, 19, 'residential', 'P', 1);
+  placePrivate(14, 19, 'residential', 'P', 2);
+  placePrivate(13, 13, 'residential', 'P', 0);
+  placePrivate(14, 13, 'residential', 'M', 1);
+  placePrivate(16, 13, 'residential', 'P', 2);
+  placePrivate(17, 13, 'residential', 'P', 0);
+  placePrivate(10, 15, 'residential', 'P', 1);
+  placePrivate(10, 17, 'residential', 'P', 2);
+  placePrivate(24, 15, 'residential', 'P', 0); // East bank pioneer home
 
   // Commercial shops along Main Avenue
-  placePrivate(10, 11, 'commercial', 'M', 0);
-  placePrivate(11, 11, 'commercial', 'P', 1);
-  placePrivate(8, 9, 'commercial', 'P', 2);
-  placePrivate(11, 9, 'commercial', 'P', 0);
+  placePrivate(16, 17, 'commercial', 'M', 0);
+  placePrivate(17, 17, 'commercial', 'P', 1);
+  placePrivate(14, 15, 'commercial', 'P', 2);
+  placePrivate(17, 15, 'commercial', 'P', 0);
 
-  // Light Industries near highway entrance
-  placePrivate(3, 9, 'industrial', 'P', 0);
-  placePrivate(3, 11, 'industrial', 'P', 1);
+  // Light Industries near highway entrance corridor
+  placePrivate(8, 15, 'industrial', 'P', 0);
+  placePrivate(8, 17, 'industrial', 'P', 1);
 
   recomputeCoverageAndLandValue(grid);
   return grid;
@@ -450,21 +603,26 @@ function createStarterGrid(): TileData[][] {
 
 export function createInitialGameState(cityName = 'Nova Esperança'): GameState {
   const grid = createStarterGrid();
-  const ppa = createInitialPpa();
+  const ppaActive = createInheritedPpaPlan();
+  const ppaDraft = createDefaultNewPpaDraft();
+  const ppa = deriveDimensionTotalsFromPlan(ppaActive);
   const ldoActive = createInitialLdo(1);
   const ldoDraft = createInitialLdo(2);
   const activePolicies: string[] = [];
+  const policyLevels: Record<string, PolicyIntensity> = {};
   const cash = 1_850_000;
-  const metrics = calculateCityMetrics(grid, activePolicies);
+  const metrics = calculateCityMetrics(grid, activePolicies, policyLevels);
   const fiscal = calculateFiscalBreakdown({
     grid,
     metrics,
     ldo: ldoActive,
     activePolicies,
+    policyLevels,
     cash,
     capexThisMonth: 0,
     itbiBonusMonth: 0,
     salaryMultiplier: 1.0,
+    revenueShockFactor: 1.0,
   });
 
   const starterAlerts: AlertItem[] = [
@@ -472,9 +630,9 @@ export function createInitialGameState(cityName = 'Nova Esperança'): GameState 
       id: 'welcome-1',
       source: 'Gabinete',
       severity: 'info',
-      title: 'Posse no Executivo Municipal',
+      title: 'Posse no Executivo · Elabore o Novo PPA no Ano 1',
       message:
-        'Bem-vindo à Prefeitura! O PPA de 4 anos, a LDO e a LOA do Ano 1 estão vigentes. Expanda ruas, invista em serviços públicos e mantenha a LRF sob controle.',
+        'No Ano 1 você executa o PPA herdado da gestão anterior. Acesse Gabinete → PPA para montar suas metas físicas e aprovar o Novo PPA (Anos 2–4) na Câmara até Agosto.',
       year: 1,
       month: 1,
       read: false,
@@ -501,9 +659,13 @@ export function createInitialGameState(cityName = 'Nova Esperança'): GameState 
     chamberSupport: 60,
     grid,
     ppa,
+    ppaActive,
+    ppaDraft,
+    ppaDraftStatus: 'editing',
     ldoActive,
     ldoDraft,
     activePolicies,
+    policyLevels,
     fiscal,
     metrics,
     alerts: starterAlerts,
@@ -524,7 +686,16 @@ export function createInitialGameState(cityName = 'Nova Esperança'): GameState 
     itbiBonusMonth: 0,
     tceViolations: 0,
     yearsApprovedByTce: 0,
+    specialCreditCount: 0,
     salaryMultiplier: 1.0,
+    budgetCalendar: createInitialBudgetCalendar(),
+    pulseFeed: createInitialPulseFeed(),
+    activeCrisis: null,
+    crisisHistory: [],
+    lastCrisisTurn: 0,
+    monthsWithoutSalaryRaise: 0,
+    revenueShockMonths: 0,
+    revenueShockFactor: 1.0,
   };
 }
 
@@ -675,21 +846,39 @@ export function advanceMonthTurn(prev: GameState): GameState {
   const nextYear = wasEndOfYear ? prev.year + 1 : prev.year;
 
   // 3. Recompute metrics & fiscal settlement for the closing month
-  const nextMetrics = calculateCityMetrics(nextGrid, prev.activePolicies);
+  const activeShockFactor = prev.revenueShockMonths > 0 ? prev.revenueShockFactor : 1.0;
+  const nextMetrics = calculateCityMetrics(nextGrid, prev.activePolicies, prev.policyLevels);
   const closingFiscal = calculateFiscalBreakdown({
     grid: nextGrid,
     metrics: nextMetrics,
     ldo: prev.ldoActive,
     activePolicies: prev.activePolicies,
+    policyLevels: prev.policyLevels,
     cash: prev.cash,
     capexThisMonth: 0, // Capex was already deducted from cash on build time
     itbiBonusMonth: growth.itbiGenerated,
     salaryMultiplier: prev.salaryMultiplier,
     debtConsolidated: prev.fiscal.debtConsolidated,
+    revenueShockFactor: activeShockFactor,
   });
 
   const nextCash = Math.round(prev.cash + closingFiscal.monthlyBalance);
   const newAlerts: AlertItem[] = [];
+  const nextRevenueShockMonths = Math.max(0, prev.revenueShockMonths - 1);
+  const nextRevenueShockFactor = nextRevenueShockMonths > 0 ? prev.revenueShockFactor : 1.0;
+  if (prev.revenueShockMonths === 1 && nextRevenueShockMonths === 0) {
+    newAlerts.push({
+      id: `shock-end-${nextYear}-${nextMonth}`,
+      source: 'Gabinete',
+      severity: 'success',
+      title: 'Normalização dos Repasses de FPM e ICMS',
+      message:
+        'O choque econômico temporário encerrou e os repasses constitucionais voltaram ao patamar integral.',
+      year: prev.year,
+      month: prev.month,
+      read: false,
+    });
+  }
   const pushAlert = (
     source: AlertItem['source'],
     severity: AlertItem['severity'],
@@ -708,9 +897,10 @@ export function advanceMonthTurn(prev: GameState): GameState {
     });
   };
 
-  // 4. Approval & Chamber Support dynamics
+  // 4. Approval & Chamber Support dynamics (with Popularity -> Governability link)
+  const govProfile = getGovernabilityProfile(prev.approval);
   let approvalDelta = 0;
-  let chamberDelta = 0;
+  let chamberDelta = govProfile.monthlyChamberErosion; // -2/mês se Prefeito Impopular (< 45%)
 
   const avgEssential =
     (nextMetrics.avgHealthCoverage +
@@ -730,11 +920,30 @@ export function advanceMonthTurn(prev: GameState): GameState {
     approvalDelta -= nextMetrics.understaffedBuildings * 1.1;
   }
 
-  // LDO political effects
+  // Ongoing approval boost from active Health & Education finalistic programs scaled by intensity
+  for (const pid of prev.activePolicies) {
+    const spec = PUBLIC_POLICIES.find((p) => p.id === pid);
+    if (!spec || !spec.supportsIntensity) continue;
+    const lvl: PolicyIntensity = prev.policyLevels[pid] ?? 'basico';
+    approvalDelta += 0.25 * POLICY_INTENSITY_META[lvl].approvalMultiplier;
+  }
+
+  // LDO political effects — Emendas Impositivas recuperam apoio na Câmara mesmo em baixa popularidade
   if (prev.ldoActive.updateIptuPgv) approvalDelta -= 0.7;
   if (prev.ldoActive.voluntaryTransfers === 'flexivel') approvalDelta += 0.4;
-  if (prev.ldoActive.parliamentaryAmendmentsPct >= 1.7) chamberDelta += 1.2;
-  else if (prev.ldoActive.parliamentaryAmendmentsPct <= 1.25) chamberDelta -= 0.7;
+  if (prev.ldoActive.parliamentaryAmendmentsPct >= 2.0) chamberDelta += 3.2;
+  else if (prev.ldoActive.parliamentaryAmendmentsPct >= 1.8) chamberDelta += 2.2;
+  else if (prev.ldoActive.parliamentaryAmendmentsPct >= 1.6) chamberDelta += 1.2;
+  else if (prev.ldoActive.parliamentaryAmendmentsPct <= 1.25) chamberDelta -= 0.8;
+
+  if (govProfile.tier === 'impopular' && prev.month % 3 === 0) {
+    pushAlert(
+      'Câmara',
+      'warning',
+      'Desgaste Legislativo por Baixa Popularidade',
+      'Aprovação abaixo de 45% está corroendo -2%/mês do Apoio na Câmara e dobrando o rigor fiscal. Considere ampliar Emendas na LDO ou entregar metas do PPA.'
+    );
+  }
 
   if (closingFiscal.contingencyActive) {
     approvalDelta -= 1.0;
@@ -746,20 +955,124 @@ export function advanceMonthTurn(prev: GameState): GameState {
     );
   }
 
-  // LRF alerts
+  // 4B. Constitutional Deadlines Enforcement (LDO Apr / PPA Aug Y1 / LOA Oct)
+  const nextBudgetCalendar: BudgetCalendarState = {
+    ppaLatePenaltyApplied: prev.budgetCalendar.ppaLatePenaltyApplied,
+    ldoSubmittedYears: { ...prev.budgetCalendar.ldoSubmittedYears },
+    ldoLatePenaltyYears: { ...prev.budgetCalendar.ldoLatePenaltyYears },
+    loaSubmittedYears: { ...prev.budgetCalendar.loaSubmittedYears },
+    loaLatePenaltyYears: { ...prev.budgetCalendar.loaLatePenaltyYears },
+    duodecimoActive: prev.budgetCalendar.duodecimoActive,
+  };
+  const extraPulseItems: CityPulseItem[] = [];
+
+  let nextLdoActive = prev.ldoActive;
+  let nextLdoDraft = prev.ldoDraft;
+  let nextPpaActive = prev.ppaActive;
+  let nextPpaTotals = prev.ppa;
+  let nextSalaryMultiplier = prev.salaryMultiplier;
+  let yearsApprovedByTce = prev.yearsApprovedByTce;
   let tceViolations = prev.tceViolations;
+
+  // LDO Deadline: End of April (Month 4) every year
+  if (
+    prev.month === LDO_DEADLINE_MONTH &&
+    !nextBudgetCalendar.ldoSubmittedYears[prev.year] &&
+    !nextBudgetCalendar.ldoLatePenaltyYears[prev.year]
+  ) {
+    nextBudgetCalendar.ldoLatePenaltyYears[prev.year] = true;
+    chamberDelta -= 4;
+    nextLdoActive = createRestrictiveLdo(prev.ldoActive, prev.year);
+    nextLdoDraft = createRestrictiveLdo(prev.ldoDraft, Math.min(4, prev.year + 1));
+    pushAlert(
+      'Câmara',
+      'danger',
+      `Prazo da LDO Perdido (Abril/Ano ${prev.year})`,
+      'O Executivo não enviou a LDO até Abril: -4% de Apoio na Câmara e imposição automática de LDO restritiva (concursos, reajustes e prioridades vetados).'
+    );
+    extraPulseItems.push(
+      createLegislativePulseItem({
+        speaker: 'Ver. Roberto Alves (Oposição)',
+        roleTag: 'Oposição',
+        sentiment: 'negative',
+        message: `O prefeito perdeu o prazo constitucional de Abril para a LDO do Ano ${prev.year}! Aplicamos a LDO restritiva padrão.`,
+        year: prev.year,
+        month: prev.month,
+      })
+    );
+  }
+
+  // PPA Deadline: End of August (Month 8) of Year 1
+  if (
+    prev.year === 1 &&
+    prev.month === PPA_DEADLINE_MONTH &&
+    prev.ppaDraftStatus !== 'approved' &&
+    !nextBudgetCalendar.ppaLatePenaltyApplied
+  ) {
+    nextBudgetCalendar.ppaLatePenaltyApplied = true;
+    tceViolations += 1;
+    chamberDelta -= 6;
+    pushAlert(
+      'TCE',
+      'danger',
+      'Infração Constitucional: Prazo do PPA Perdido (Agosto/Ano 1)',
+      'O PPA não foi enviado à Câmara até Agosto/Ano 1! Registrada infração no TCE, -6% de Apoio na Câmara e suspensão do desconto de planejamento em obras até regularização.'
+    );
+    extraPulseItems.push(
+      createLegislativePulseItem({
+        speaker: 'Ver.ª Lúcia Rocha (Oposição)',
+        roleTag: 'Oposição',
+        sentiment: 'negative',
+        message:
+          'Passamos de Agosto do Ano 1 sem o Novo PPA aprovado! O TCE já registrou infração e nenhuma obra terá desconto de planejamento até o envio.',
+        year: prev.year,
+        month: prev.month,
+      })
+    );
+  }
+
+  // LOA Deadline: End of October (Month 10) every year
+  if (
+    prev.month === LOA_DEADLINE_MONTH &&
+    !nextBudgetCalendar.loaSubmittedYears[prev.year] &&
+    !nextBudgetCalendar.loaLatePenaltyYears[prev.year]
+  ) {
+    nextBudgetCalendar.loaLatePenaltyYears[prev.year] = true;
+    tceViolations += 1;
+    chamberDelta -= 5;
+    pushAlert(
+      'TCE',
+      'danger',
+      `Prazo Constitucional da LOA Perdido (Outubro/Ano ${prev.year})`,
+      'A LOA não foi protocolada até Outubro: -5% de Apoio na Câmara e alerta no TCE. Se não for regularizada antes de Janeiro, o próximo ano abrirá em regime de duodécimos (obras bloqueadas).'
+    );
+    extraPulseItems.push(
+      createLegislativePulseItem({
+        speaker: 'Ver. Sérgio Nogueira (Comissão de Finanças)',
+        roleTag: 'Oposição',
+        sentiment: 'negative',
+        message: `Outubro terminou sem a LOA na Câmara! Sem orçamento aprovado até dezembro, entraremos em regime de duodécimos no próximo ano.`,
+        year: prev.year,
+        month: prev.month,
+      })
+    );
+  }
+
+  // LRF alerts (TCE rigor amplified 2x when unpopular, halved when popular)
   if (closingFiscal.lrfStatus === 'Excedido') {
-    chamberDelta -= 3.0;
+    chamberDelta -= Math.round(3.0 * govProfile.tceChamberMultiplier);
     approvalDelta -= 2.2;
     tceViolations += 1;
     pushAlert(
       'TCE',
       'danger',
       'Limite Máximo da LRF Excedido (> 54%)',
-      `Despesa com pessoal atingiu ${closingFiscal.lrfPersonnelPct}% da RCL. Operações de crédito bloqueadas e exigido corte imediato de custos ou aumento de receita.`
+      `Despesa com pessoal atingiu ${closingFiscal.lrfPersonnelPct}% da RCL. Operações de crédito bloqueadas${
+        govProfile.tier === 'impopular' ? ' e pressão dobrada na Câmara por baixa popularidade.' : '.'
+      }`
     );
   } else if (closingFiscal.lrfStatus === 'Prudencial' && prev.fiscal.lrfStatus !== 'Prudencial') {
-    chamberDelta -= 1.0;
+    chamberDelta -= Math.round(1.5 * govProfile.tceChamberMultiplier);
     pushAlert(
       'TCE',
       'warning',
@@ -778,7 +1091,7 @@ export function advanceMonthTurn(prev: GameState): GameState {
   // LDO Tax Compensation Audit (Art. 14 LRF)
   if (prev.ldoActive.issIncentive && prev.ldoActive.issCompensation === 'nenhuma') {
     tceViolations += 1;
-    chamberDelta -= 1.5;
+    chamberDelta -= Math.round(2.0 * govProfile.tceChamberMultiplier);
     pushAlert(
       'TCE',
       'danger',
@@ -787,12 +1100,7 @@ export function advanceMonthTurn(prev: GameState): GameState {
     );
   }
 
-  // 5. Year-End Audit & LDO Transition
-  let nextLdoActive = prev.ldoActive;
-  let nextLdoDraft = prev.ldoDraft;
-  let nextSalaryMultiplier = prev.salaryMultiplier;
-  let yearsApprovedByTce = prev.yearsApprovedByTce;
-
+  // 5. Year-End Audit, PPA Transition (Year 1 -> Year 2), LOA Duodécimos & LDO Transition
   if (wasEndOfYear) {
     const healthOk = closingFiscal.healthSpendPct >= CONSTITUTIONAL_HEALTH_MIN;
     const eduOk = closingFiscal.educationSpendPct >= CONSTITUTIONAL_EDUCATION_MIN;
@@ -810,7 +1118,7 @@ export function advanceMonthTurn(prev: GameState): GameState {
       );
     } else {
       tceViolations += 1;
-      chamberDelta -= 8;
+      chamberDelta -= Math.round(8 * govProfile.tceChamberMultiplier);
       approvalDelta -= 5;
       const reasons: string[] = [];
       if (!healthOk) reasons.push(`Saúde ${closingFiscal.healthSpendPct}% < 15%`);
@@ -820,22 +1128,87 @@ export function advanceMonthTurn(prev: GameState): GameState {
         'TCE',
         'danger',
         `Ressalva/Rejeição nas Contas do Ano ${prev.year}`,
-        `Irregularidades apuradas pelo Tribunal de Contas: ${reasons.join(' · ')}.`
+        `Irregularidades apuradas pelo Tribunal de Contas: ${reasons.join(' · ')}.${
+          govProfile.tier === 'impopular' ? ' Rigor legislativo em dobro por baixa popularidade.' : ''
+        }`
       );
     }
 
-    // Transition LDO Draft -> Active for the new year (if not end of mandate)
+    // PPA Transition: End of Year 1 -> Start of Year 2
+    if (prev.year === 1 && nextYear === 2) {
+      if (prev.ppaDraftStatus === 'approved') {
+        nextPpaActive = {
+          ...prev.ppaDraft,
+          title: 'Novo PPA Municipal (Anos 2–4 + Próx. Gestão)',
+          origin: 'authored',
+          validPeriodLabel: 'Anos 2, 3 e 4 (+ Ano 1 seguinte)',
+          buildingTargets: { ...prev.ppaDraft.buildingTargets },
+          buildingExecuted: {},
+          policyTargets: { ...prev.ppaDraft.policyTargets },
+          policyExecuted: {},
+          offPlanExecutions: 0,
+        };
+        nextPpaTotals = deriveDimensionTotalsFromPlan(nextPpaActive);
+        pushAlert(
+          'Gabinete',
+          'success',
+          'Novo PPA em Vigor (Anos 2–4)!',
+          'Suas metas físicas e programas planejados no Ano 1 passaram a reger o município. Obras dentro do PPA custam 100% e concedem +2% de aprovação.'
+        );
+      } else {
+        nextPpaActive = createEmergencyFallbackPpa();
+        nextPpaTotals = deriveDimensionTotalsFromPlan(nextPpaActive);
+        tceViolations += 1;
+        chamberDelta -= Math.round(4 * govProfile.tceChamberMultiplier);
+        pushAlert(
+          'TCE',
+          'warning',
+          'Ano 2 Iniciado sem Novo PPA Aprovado',
+          'O município entrou em regime de PPA Prorrogado de Emergência (metas reduzidas e sem desconto de planejamento). Aprove seu Novo PPA no Gabinete → PPA.'
+        );
+      }
+    }
+
+    // Transition LOA Duodécimos & LDO Draft -> Active for the new year (if not end of mandate)
     if (nextYear <= 4) {
+      if (!nextBudgetCalendar.loaSubmittedYears[prev.year]) {
+        nextBudgetCalendar.duodecimoActive = true;
+        pushAlert(
+          'TCE',
+          'danger',
+          `Regime de Duodécimos Ativo no Ano ${nextYear}!`,
+          `Como a LOA não foi aprovada no Ano ${prev.year}, novas obras estão bloqueadas até a aprovação tardia da LOA em Gabinete → LOA.`
+        );
+        extraPulseItems.push(
+          createLegislativePulseItem({
+            speaker: 'Ver. Sérgio Nogueira (Comissão de Finanças)',
+            roleTag: 'Oposição',
+            sentiment: 'negative',
+            message: `O Ano ${nextYear} começou em regime de duodécimos por falta da LOA! Protocolize a LOA imediatamente para liberar obras.`,
+            year: nextYear,
+            month: 1,
+          })
+        );
+      } else {
+        nextBudgetCalendar.duodecimoActive = false;
+      }
+
       const enforcePrudential =
         closingFiscal.lrfStatus === 'Prudencial' || closingFiscal.lrfStatus === 'Excedido';
-      nextLdoActive = {
-        ...prev.ldoDraft,
-        year: nextYear,
-        sanctionedForYear: nextYear,
-        allowSalaryRaise: enforcePrudential ? false : prev.ldoDraft.allowSalaryRaise,
-        allowCreatePositions: enforcePrudential ? false : prev.ldoDraft.allowCreatePositions,
-        allowPublicExam: enforcePrudential ? false : prev.ldoDraft.allowPublicExam,
-      };
+      const ldoWasMissed =
+        Boolean(nextBudgetCalendar.ldoLatePenaltyYears[prev.year]) &&
+        !nextBudgetCalendar.ldoSubmittedYears[prev.year];
+
+      nextLdoActive = ldoWasMissed
+        ? createRestrictiveLdo(prev.ldoDraft, nextYear)
+        : {
+            ...prev.ldoDraft,
+            year: nextYear,
+            sanctionedForYear: nextYear,
+            allowSalaryRaise: enforcePrudential ? false : prev.ldoDraft.allowSalaryRaise,
+            allowCreatePositions: enforcePrudential ? false : prev.ldoDraft.allowCreatePositions,
+            allowPublicExam: enforcePrudential ? false : prev.ldoDraft.allowPublicExam,
+          };
       nextLdoDraft = {
         ...nextLdoActive,
         year: Math.min(4, nextYear + 1),
@@ -878,18 +1251,27 @@ export function advanceMonthTurn(prev: GameState): GameState {
   const nextApproval = Math.max(0, Math.min(100, Math.round(prev.approval + approvalDelta)));
   const nextChamber = Math.max(0, Math.min(100, Math.round(prev.chamberSupport + chamberDelta)));
 
+  const nextMonthsWithoutSalaryRaise =
+    wasEndOfYear && nextLdoActive.allowSalaryRaise
+      ? 0
+      : prev.ldoActive.allowSalaryRaise
+        ? prev.monthsWithoutSalaryRaise
+        : prev.monthsWithoutSalaryRaise + 1;
+
   // Recompute fiscal state for display in the new month
-  const updatedMetrics = calculateCityMetrics(nextGrid, prev.activePolicies);
+  const updatedMetrics = calculateCityMetrics(nextGrid, prev.activePolicies, prev.policyLevels);
   const nextFiscal = calculateFiscalBreakdown({
     grid: nextGrid,
     metrics: updatedMetrics,
     ldo: nextLdoActive,
     activePolicies: prev.activePolicies,
+    policyLevels: prev.policyLevels,
     cash: nextCash,
     capexThisMonth: 0,
     itbiBonusMonth: 0,
     salaryMultiplier: nextSalaryMultiplier,
     debtConsolidated: closingFiscal.debtConsolidated,
+    revenueShockFactor: nextRevenueShockFactor,
   });
 
   // Check Mandate End (after Year 4 Month 12 completes, or collapse)
@@ -915,7 +1297,7 @@ export function advanceMonthTurn(prev: GameState): GameState {
     population: updatedMetrics.population,
   };
 
-  return {
+  const draftNextState: GameState = {
     ...prev,
     phase: nextPhase,
     mandateEndReason,
@@ -925,6 +1307,8 @@ export function advanceMonthTurn(prev: GameState): GameState {
     approval: nextApproval,
     chamberSupport: nextChamber,
     grid: nextGrid,
+    ppa: nextPpaTotals,
+    ppaActive: nextPpaActive,
     ldoActive: nextLdoActive,
     ldoDraft: nextLdoDraft,
     fiscal: nextFiscal,
@@ -936,5 +1320,20 @@ export function advanceMonthTurn(prev: GameState): GameState {
     tceViolations,
     yearsApprovedByTce,
     salaryMultiplier: nextSalaryMultiplier,
+    budgetCalendar: nextBudgetCalendar,
+    pulseFeed: prev.pulseFeed,
+    monthsWithoutSalaryRaise: nextMonthsWithoutSalaryRaise,
+    revenueShockMonths: nextRevenueShockMonths,
+    revenueShockFactor: nextRevenueShockFactor,
+  };
+
+  const monthlyPulse = generateMonthlyPulseItems(draftNextState);
+  const triggeredCrisis =
+    nextPhase === 'PLAYING' ? evaluateMonthlyCrisis(draftNextState) : null;
+
+  return {
+    ...draftNextState,
+    activeCrisis: triggeredCrisis,
+    pulseFeed: [...extraPulseItems, ...monthlyPulse, ...prev.pulseFeed].slice(0, 36),
   };
 }

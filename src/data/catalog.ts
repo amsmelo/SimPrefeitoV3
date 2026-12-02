@@ -2,10 +2,50 @@ import {
   BuildingSize,
   BuildingSpec,
   ContingencyItemId,
+  PolicyIntensity,
   PpaDimension,
   PublicCategory,
   PublicPolicySpec,
 } from '../types/game';
+
+export const POLICY_INTENSITY_META: Record<
+  PolicyIntensity,
+  {
+    label: string;
+    shortLabel: string;
+    costMultiplier: number;
+    approvalMultiplier: number;
+    coverageMultiplier: number;
+    description: string;
+  }
+> = {
+  basico: {
+    label: 'Básico',
+    shortLabel: 'Básico',
+    costMultiplier: 1.0,
+    approvalMultiplier: 1.0,
+    coverageMultiplier: 1.0,
+    description: 'Atendimento essencial nos bairros prioritários (1,0× custeio).',
+  },
+  intermediario: {
+    label: 'Intermediário',
+    shortLabel: 'Intermed.',
+    costMultiplier: 1.65,
+    approvalMultiplier: 1.45,
+    coverageMultiplier: 1.5,
+    description: 'Cobertura ampliada em toda a rede municipal (1,65× custeio).',
+  },
+  pleno: {
+    label: 'Pleno',
+    shortLabel: 'Pleno',
+    costMultiplier: 2.35,
+    approvalMultiplier: 1.9,
+    coverageMultiplier: 2.0,
+    description: 'Cobertura universal intensiva e máximo impacto constitucional (2,35× custeio).',
+  },
+};
+
+export const POLICY_INTENSITY_ORDER: PolicyIntensity[] = ['basico', 'intermediario', 'pleno'];
 
 export const PUBLIC_CATEGORIES: {
   id: PublicCategory;
@@ -420,6 +460,100 @@ export function getBuildingsByCategory(category: PublicCategory): BuildingSpec[]
 }
 
 export const PUBLIC_POLICIES: PublicPolicySpec[] = [
+  // Programas Finalísticos de Saúde (100% Art. 198 CF · Piso 15%)
+  {
+    id: 'farmacia_basica',
+    name: 'Farmácia Básica & Medicamentos de Alto Custo',
+    dimension: 'saude',
+    setupCost: 90_000,
+    opexMonthly: 24_000,
+    personnelMonthly: 7_500,
+    staffRequired: 4,
+    approvalBoost: 4.5,
+    growthBoost: 0.04,
+    safetyOrSocialScore: 7,
+    supportsIntensity: true,
+    description:
+      'Fornecimento contínuo de medicamentos essenciais e especializados. Computa 100% no piso constitucional da Saúde (Art. 198 CF · 15%).',
+  },
+  {
+    id: 'prevencao_vigilancia',
+    name: 'Campanhas de Prevenção & Vigilância Epidemiológica',
+    dimension: 'saude',
+    setupCost: 85_000,
+    opexMonthly: 17_500,
+    personnelMonthly: 11_000,
+    staffRequired: 6,
+    approvalBoost: 4.0,
+    growthBoost: 0.03,
+    safetyOrSocialScore: 6,
+    supportsIntensity: true,
+    description:
+      'Vacinação, combate a endemias e atenção preventiva nos bairros. Reduz drasticamente o risco de surtos sanitários e computa 100% na Saúde (15%).',
+  },
+  {
+    id: 'mutirao_exames',
+    name: 'Mutirão de Exames e Cirurgias Eletivas',
+    dimension: 'saude',
+    setupCost: 115_000,
+    opexMonthly: 30_000,
+    personnelMonthly: 10_500,
+    staffRequired: 5,
+    approvalBoost: 5.5,
+    growthBoost: 0.04,
+    safetyOrSocialScore: 9,
+    supportsIntensity: true,
+    description:
+      'Contratação complementar de exames e procedimentos para zerar filas de espera. Forte retorno popular e 100% no mínimo da Saúde (15%).',
+  },
+
+  // Programas Finalísticos de Educação (100% Art. 212 CF · Piso 25% MDE)
+  {
+    id: 'reforco_contraturno',
+    name: 'Programa de Reforço Escolar e Contraturno',
+    dimension: 'educacao',
+    setupCost: 95_000,
+    opexMonthly: 22_000,
+    personnelMonthly: 15_500,
+    staffRequired: 7,
+    approvalBoost: 4.8,
+    growthBoost: 0.05,
+    safetyOrSocialScore: 8,
+    supportsIntensity: true,
+    description:
+      'Aulas de apoio, material didático e atividades educativas no contraturno. Computa 100% no piso constitucional da Educação (Art. 212 CF · 25% MDE).',
+  },
+  {
+    id: 'inclusao_aee',
+    name: 'Inclusão Escolar e Atendimento Especializado (AEE)',
+    dimension: 'educacao',
+    setupCost: 105_000,
+    opexMonthly: 18_500,
+    personnelMonthly: 17_500,
+    staffRequired: 8,
+    approvalBoost: 4.6,
+    growthBoost: 0.04,
+    safetyOrSocialScore: 7,
+    supportsIntensity: true,
+    description:
+      'Monitores especializados, acessibilidade e salas de recursos multifuncionais nas escolas. Computa 100% no piso da Educação (25% MDE).',
+  },
+  {
+    id: 'avaliacao_formacao',
+    name: 'Avaliação Diagnóstica & Formação Docente',
+    dimension: 'educacao',
+    setupCost: 80_000,
+    opexMonthly: 16_500,
+    personnelMonthly: 12_500,
+    staffRequired: 5,
+    approvalBoost: 3.8,
+    growthBoost: 0.06,
+    safetyOrSocialScore: 6,
+    supportsIntensity: true,
+    description:
+      'Capacitação contínua de professores e avaliação pedagógica da rede municipal. Computa 100% no mínimo constitucional da Educação (25% MDE).',
+  },
+
   {
     id: 'guarda_municipal',
     name: 'Guarda Civil Municipal',
@@ -497,6 +631,32 @@ export const PUBLIC_POLICIES: PublicPolicySpec[] = [
     growthBoost: 0.2,
     safetyOrSocialScore: 20,
     description: 'Desburocratização de alvarás e apoio a MEIs e pequenos negócios locais.',
+  },
+  {
+    id: 'circuito_cultural',
+    name: 'Circuito Cultural e Festivais',
+    dimension: 'lazer',
+    setupCost: 95_000,
+    opexMonthly: 13_000,
+    personnelMonthly: 6_500,
+    staffRequired: 3,
+    approvalBoost: 4.5,
+    growthBoost: 0.1,
+    safetyOrSocialScore: 18,
+    description: 'Agenda contínua de feiras culturais, cinema na praça e incentivo a artistas locais, movimentando comércio e turismo.',
+  },
+  {
+    id: 'esporte_nos_bairros',
+    name: 'Programa Esporte nos Bairros',
+    dimension: 'lazer',
+    setupCost: 105_000,
+    opexMonthly: 12_000,
+    personnelMonthly: 11_000,
+    staffRequired: 5,
+    approvalBoost: 4.0,
+    growthBoost: 0.05,
+    safetyOrSocialScore: 20,
+    description: 'Escolinhas esportivas gratuitas e campeonatos comunitários para jovens nas praças e quadras municipais.',
   },
 ];
 

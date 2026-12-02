@@ -2,25 +2,39 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
-  ArrowLeftRight,
   ArrowUp,
+  BookOpen,
+  CalendarClock,
   CheckCircle2,
   ClipboardList,
   Coins,
   FileText,
+  Gavel,
+  HeartPulse,
+  Landmark,
   Lightbulb,
   Lock,
   Scale,
+  Send,
   Shield,
   Sparkles,
+  Trees,
   Users,
 } from 'lucide-react';
 import {
   CONTINGENCY_LABELS,
+  POLICY_INTENSITY_META,
+  POLICY_INTENSITY_ORDER,
   PPA_DIMENSION_META,
   PUBLIC_POLICIES,
 } from '../data/catalog';
 import { GABINETE_TUTORIALS } from '../data/gabineteTips';
+import {
+  getActiveBudgetDeadlines,
+  isPpaDiscountSuspended,
+  LDO_DEADLINE_MONTH,
+  LOA_WINDOW_START_MONTH,
+} from '../engine/budgetCalendar';
 import {
   CONSTITUTIONAL_EDUCATION_MIN,
   CONSTITUTIONAL_HEALTH_MIN,
@@ -28,18 +42,26 @@ import {
   LRF_MAX_LIMIT,
   LRF_PRUDENTIAL_LIMIT,
 } from '../engine/fiscalEngine';
+import {
+  calculateLegislativeChance,
+  getEffectivePolicyCost,
+  getGovernabilityProfile,
+} from '../engine/politicsEngine';
 import { soundEngine } from '../engine/sound';
 import {
   ContingencyItemId,
   GabineteTab,
   GameState,
   LdoState,
+  PolicyIntensity,
   PpaDimension,
+  PpaPlan,
   TaxCompensationMeasure,
   VoluntaryTransferRule,
 } from '../types/game';
 import { formatCurrency, formatPct } from '../utils/format';
 import { ContextualTipBanner } from './ContextualTipBanner';
+import { PpaBuilderPanel } from './PpaBuilderPanel';
 
 interface GabinetePanelProps {
   gameState: GameState;
@@ -47,10 +69,13 @@ interface GabinetePanelProps {
   seenTips: Partial<Record<GabineteTab, boolean>>;
   onDismissTip: (tab: GabineteTab) => void;
   onChangeTab: (tab: GabineteTab) => void;
-  onReallocatePpa: (from: PpaDimension, to: PpaDimension, amount: number) => void;
+  onUpdatePpaDraft: (nextDraft: PpaPlan) => void;
+  onSubmitNewPpa: () => void;
+  onSubmitLoa: () => void;
   onUpdateLdoDraft: (nextDraft: LdoState) => void;
   onApplyLdoImmediate: () => void;
   onTogglePolicy: (policyId: string) => void;
+  onChangePolicyLevel: (policyId: string, level: PolicyIntensity) => void;
 }
 
 const TABS: { id: GabineteTab; label: string; Icon: React.ComponentType<{ className?: string }> }[] = [
@@ -66,14 +91,14 @@ export const GabinetePanel: React.FC<GabinetePanelProps> = ({
   seenTips,
   onDismissTip,
   onChangeTab,
-  onReallocatePpa,
+  onUpdatePpaDraft,
+  onSubmitNewPpa,
+  onSubmitLoa,
   onUpdateLdoDraft,
   onApplyLdoImmediate,
   onTogglePolicy,
+  onChangePolicyLevel,
 }) => {
-  const [fromDim, setFromDim] = useState<PpaDimension>('lazer');
-  const [toDim, setToDim] = useState<PpaDimension>('saude');
-  const [reallocAmount, setReallocAmount] = useState<number>(250_000);
   const [manualTipOpen, setManualTipOpen] = useState<boolean>(false);
 
   // Reset manual tip reopen when switching tabs so unseen tabs auto-show and seen tabs stay clean
@@ -103,7 +128,30 @@ export const GabinetePanel: React.FC<GabinetePanelProps> = ({
     }
   };
 
-  const { fiscal, metrics, ppa, ldoActive, ldoDraft, activePolicies } = gameState;
+  const govProfile = getGovernabilityProfile(gameState.approval);
+  const ldoBillType =
+    gameState.ldoDraft.updateIptuPgv && !gameState.ldoActive.updateIptuPgv
+      ? 'iptu_revision'
+      : 'ldo_revision';
+  const ldoVoteOdds = calculateLegislativeChance({
+    chamberSupport: gameState.chamberSupport,
+    approval: gameState.approval,
+    billType: ldoBillType,
+  });
+  const loaVoteOdds = calculateLegislativeChance({
+    chamberSupport: gameState.chamberSupport,
+    approval: gameState.approval,
+    billType: 'loa_budget',
+  });
+
+  const activeDeadlines = getActiveBudgetDeadlines(gameState);
+  const discountSuspended = isPpaDiscountSuspended(gameState);
+  const { fiscal, metrics, ldoActive, ldoDraft, activePolicies, budgetCalendar } = gameState;
+  const loaSubmittedThisYear = Boolean(budgetCalendar.loaSubmittedYears[gameState.year]);
+  const ldoSubmittedThisYear = Boolean(budgetCalendar.ldoSubmittedYears[gameState.year]);
+  const canSubmitLoaNow =
+    budgetCalendar.duodecimoActive ||
+    (!loaSubmittedThisYear && gameState.month >= LOA_WINDOW_START_MONTH);
   const lrfBlockedPersonnel =
     fiscal.lrfStatus === 'Prudencial' || fiscal.lrfStatus === 'Excedido';
 
@@ -232,21 +280,44 @@ export const GabinetePanel: React.FC<GabinetePanelProps> = ({
 
           <div className="flex flex-wrap items-center gap-2">
             <div className="flex items-center gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-white p-1">
-              {TABS.map(({ id, label, Icon }) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => onChangeTab(id)}
-                  className={`flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                    activeTab === id
-                      ? 'bg-sky-600 text-white'
-                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                  }`}
-                >
-                  <Icon className="h-3.5 w-3.5" />
-                  <span>{label}</span>
-                </button>
-              ))}
+              {TABS.map(({ id, label, Icon }) => {
+                const tabDeadline = activeDeadlines.find((d) => d.tab === id);
+                const urgentTab =
+                  tabDeadline &&
+                  (tabDeadline.severity === 'overdue' || tabDeadline.severity === 'urgent');
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => onChangeTab(id)}
+                    className={`flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                      activeTab === id
+                        ? 'bg-sky-600 text-white'
+                        : urgentTab
+                          ? tabDeadline.severity === 'overdue'
+                            ? 'bg-rose-50 text-rose-800 hover:bg-rose-100'
+                            : 'bg-amber-50 text-amber-900 hover:bg-amber-100'
+                          : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    <span>{label}</span>
+                    {urgentTab && (
+                      <span
+                        className={`rounded px-1 py-0.5 text-[10px] font-extrabold ${
+                          activeTab === id
+                            ? 'bg-white/20 text-white'
+                            : tabDeadline.severity === 'overdue'
+                              ? 'bg-rose-600 text-white'
+                              : 'bg-amber-500 text-white'
+                        }`}
+                      >
+                        {tabDeadline.severity === 'overdue' ? 'Atraso' : 'Prazo'}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
             </div>
 
             <button
@@ -277,6 +348,79 @@ export const GabinetePanel: React.FC<GabinetePanelProps> = ({
         {/* ===================== TAB 1: LOA & FISCAL ===================== */}
         {activeTab === 'loa' && (
           <div className="mt-6 space-y-6">
+            {/* Constitutional LOA Submission Card (Deadline: October / Month 10) */}
+            <div
+              className={`flex flex-col gap-3 rounded-xl border p-4 sm:flex-row sm:items-center sm:justify-between ${
+                budgetCalendar.duodecimoActive
+                  ? 'border-rose-300 bg-rose-50'
+                  : loaSubmittedThisYear
+                    ? 'border-emerald-200 bg-emerald-50/70'
+                    : canSubmitLoaNow
+                      ? 'border-amber-200 bg-amber-50/70'
+                      : 'border-slate-200 bg-white'
+              }`}
+            >
+              <div className="flex items-start gap-3">
+                <div
+                  className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
+                    budgetCalendar.duodecimoActive
+                      ? 'bg-rose-100 text-rose-700'
+                      : loaSubmittedThisYear
+                        ? 'bg-emerald-100 text-emerald-700'
+                        : canSubmitLoaNow
+                          ? 'bg-amber-100 text-amber-800'
+                          : 'bg-sky-100 text-sky-700'
+                  }`}
+                >
+                  {budgetCalendar.duodecimoActive ? (
+                    <Lock className="h-4.5 w-4.5" />
+                  ) : loaSubmittedThisYear ? (
+                    <CheckCircle2 className="h-4.5 w-4.5" />
+                  ) : (
+                    <CalendarClock className="h-4.5 w-4.5" />
+                  )}
+                </div>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-slate-900">
+                    <span>
+                      {budgetCalendar.duodecimoActive
+                        ? `Regime de Duodécimos Ativo (Ano ${gameState.year}) — Obras Bloqueadas`
+                        : loaSubmittedThisYear
+                          ? `LOA do Ano ${gameState.year} Protocolada e Aprovada na Câmara`
+                          : `Calendário Constitucional da LOA · Prazo: Outubro/Ano ${gameState.year}`}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-xs text-slate-600">
+                    {budgetCalendar.duodecimoActive
+                      ? 'A LOA anterior não foi aprovada antes da virada do ano. Aprove a LOA tardia na Câmara agora para destravar investimentos.'
+                      : loaSubmittedThisYear
+                        ? 'Orçamento anual regularizado dentro das exigências constitucionais, garantindo a continuidade das obras no próximo exercício.'
+                        : canSubmitLoaNow
+                          ? `Janela aberta (Julho a Outubro). Envie a LOA para votação antes do fim de Outubro para evitar -5% Câmara, alerta no TCE e regime de duodécimos.`
+                          : `A janela legal de envio da LOA à Câmara abre em Julho (Mês 7) e encerra em Outubro (Mês 10). Mantenha RCL, Saúde (15%) e Educação (25%) equilibrados.`}
+                  </p>
+                </div>
+              </div>
+
+              {canSubmitLoaNow && (
+                <button
+                  type="button"
+                  onClick={onSubmitLoa}
+                  className={`flex items-center justify-center gap-1.5 rounded-lg px-4 py-2.5 text-xs font-bold text-white transition-colors whitespace-nowrap shrink-0 ${
+                    budgetCalendar.duodecimoActive
+                      ? 'bg-rose-600 hover:bg-rose-700'
+                      : 'bg-sky-600 hover:bg-sky-700'
+                  }`}
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  <span>
+                    {budgetCalendar.duodecimoActive
+                      ? `Regularizar LOA Agora (${loaVoteOdds.chance}%)`
+                      : `Protocolar LOA na Câmara (${loaVoteOdds.chance}%)`}
+                  </span>
+                </button>
+              )}
+            </div>
             {/* Top 3 Constitutional & LRF Gauges */}
             <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
               {/* LRF Pessoal */}
@@ -363,7 +507,9 @@ export const GabinetePanel: React.FC<GabinetePanelProps> = ({
                 </div>
                 <div className="mt-2 flex items-center justify-between text-[11px] text-slate-500">
                   <span>Obrigatório: 15,0% da base</span>
-                  <span>Cobertura mapa: {metrics.avgHealthCoverage}%</span>
+                  <span className="font-mono-num font-semibold text-rose-700">
+                    Programas: +{formatPct(fiscal.healthPoliciesContributionPct)}
+                  </span>
                 </div>
               </div>
 
@@ -398,7 +544,119 @@ export const GabinetePanel: React.FC<GabinetePanelProps> = ({
                 </div>
                 <div className="mt-2 flex items-center justify-between text-[11px] text-slate-500">
                   <span>Obrigatório: 25,0% da base</span>
-                  <span>Atendimento mapa: {metrics.avgEducationCoverage}%</span>
+                  <span className="font-mono-num font-semibold text-amber-700">
+                    Programas: +{formatPct(fiscal.educationPoliciesContributionPct)}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Active Economic Shock Notice */}
+            {gameState.revenueShockMonths > 0 && (
+              <div className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                <div>
+                  <strong>Choque Econômico em Curso:</strong> Repasses de FPM e ICMS estão reduzidos em{' '}
+                  <strong className="font-mono-num">
+                    {Math.round((1 - gameState.revenueShockFactor) * 100)}%
+                  </strong>{' '}
+                  pelos próximos <strong className="font-mono-num">{gameState.revenueShockMonths}</strong>{' '}
+                  mês(es). Acompanhe o contingenciamento da LDO abaixo.
+                </div>
+              </div>
+            )}
+
+            {/* Constitutional Programs Contribution Strip (15% Health / 25% Education) */}
+            <div className="rounded-xl border border-slate-200 bg-white p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-display text-sm font-bold text-slate-900">
+                    Programas Finalísticos nos Mínimos Constitucionais (Saúde 15% · Educação 25%)
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Custeio finalístico em Saúde e Educação computa 100% nos pisos da Constituição mesmo em anos sem grandes obras físicas.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onChangeTab('politicas')}
+                  className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-bold text-sky-800 hover:bg-sky-100 whitespace-nowrap"
+                >
+                  Ajustar Programas e Intensidade
+                </button>
+              </div>
+
+              <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
+                {/* Saúde Programs */}
+                <div className="rounded-lg border border-rose-100 bg-rose-50/40 p-3">
+                  <div className="flex items-center justify-between text-xs font-bold text-rose-900">
+                    <span>Saúde (Art. 198 CF · Piso 15%)</span>
+                    <span className="font-mono-num">
+                      +{formatPct(fiscal.healthPoliciesContributionPct)} via programas
+                    </span>
+                  </div>
+                  <div className="mt-2 space-y-1 text-xs">
+                    {PUBLIC_POLICIES.filter((p) => p.dimension === 'saude').map((p) => {
+                      const active = activePolicies.includes(p.id);
+                      const level = gameState.policyLevels[p.id] ?? 'basico';
+                      const pct = fiscal.policyConstitutionalPctById[p.id] ?? 0;
+                      return (
+                        <div key={p.id} className="flex items-center justify-between gap-2">
+                          <span className={`truncate ${active ? 'font-medium text-slate-800' : 'text-slate-400'}`}>
+                            {p.name}
+                            {active && (
+                              <span className="ml-1 text-[10px] font-semibold text-rose-700">
+                                ({POLICY_INTENSITY_META[level].shortLabel})
+                              </span>
+                            )}
+                          </span>
+                          <span
+                            className={`font-mono-num shrink-0 font-bold ${
+                              active ? 'text-rose-700' : 'text-slate-400'
+                            }`}
+                          >
+                            {active ? `+${formatPct(pct)}` : 'Inativo'}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Educação Programs */}
+                <div className="rounded-lg border border-amber-100 bg-amber-50/40 p-3">
+                  <div className="flex items-center justify-between text-xs font-bold text-amber-900">
+                    <span>Educação (Art. 212 CF · Piso 25% MDE)</span>
+                    <span className="font-mono-num">
+                      +{formatPct(fiscal.educationPoliciesContributionPct)} via programas
+                    </span>
+                  </div>
+                  <div className="mt-2 space-y-1 text-xs">
+                    {PUBLIC_POLICIES.filter((p) => p.dimension === 'educacao').map((p) => {
+                      const active = activePolicies.includes(p.id);
+                      const level = gameState.policyLevels[p.id] ?? 'basico';
+                      const pct = fiscal.policyConstitutionalPctById[p.id] ?? 0;
+                      return (
+                        <div key={p.id} className="flex items-center justify-between gap-2">
+                          <span className={`truncate ${active ? 'font-medium text-slate-800' : 'text-slate-400'}`}>
+                            {p.name}
+                            {active && (
+                              <span className="ml-1 text-[10px] font-semibold text-amber-800">
+                                ({POLICY_INTENSITY_META[level].shortLabel})
+                              </span>
+                            )}
+                          </span>
+                          <span
+                            className={`font-mono-num shrink-0 font-bold ${
+                              active ? 'text-amber-700' : 'text-slate-400'
+                            }`}
+                          >
+                            {active ? `+${formatPct(pct)}` : 'Inativo'}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
             </div>
@@ -540,179 +798,88 @@ export const GabinetePanel: React.FC<GabinetePanelProps> = ({
           </div>
         )}
 
-        {/* ===================== TAB 2: PPA (8 DIMENSÕES) ===================== */}
+        {/* ===================== TAB 2: PPA (METAS FÍSICAS & ELABORAÇÃO ANO 1) ===================== */}
         {activeTab === 'ppa' && (
-          <div className="mt-6 space-y-6">
-            <div className="rounded-xl border border-slate-200 bg-white p-5">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                  <h3 className="font-display text-base font-bold text-slate-900">
-                    Plano Plurianual (PPA · 4 Anos) — 8 Dimensões Estratégicas
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    Regra constitucional: nenhuma obra ou política pública pode ser executada sem saldo disponível na respectiva dimensão do PPA.
-                  </p>
-                </div>
-              </div>
-
-              <div className="mt-5 grid grid-cols-1 gap-3 md:grid-cols-2">
-                {(Object.keys(PPA_DIMENSION_META) as PpaDimension[]).map((dim) => {
-                  const prog = ppa[dim];
-                  const meta = PPA_DIMENSION_META[dim];
-                  const available = Math.max(0, prog.ceiling4Years - prog.executed);
-                  const pctUsed =
-                    prog.ceiling4Years > 0
-                      ? Math.min(100, (prog.executed / prog.ceiling4Years) * 100)
-                      : 100;
-                  const isPriority = ldoActive.priorityDimensions.includes(dim);
-
-                  return (
-                    <div
-                      key={dim}
-                      className="rounded-xl border border-slate-200 bg-slate-50/70 p-4"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <h4 className="font-display text-sm font-bold text-slate-900">
-                              {prog.label}
-                            </h4>
-                            {isPriority && (
-                              <span className="text-[11px] font-semibold text-sky-700">
-                                · Prioridade LDO
-                              </span>
-                            )}
-                          </div>
-                          <p className="mt-0.5 text-[11px] text-slate-500">{meta.description}</p>
-                        </div>
-                      </div>
-
-                      <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-slate-200">
-                        <div
-                          className="h-full transition-all"
-                          style={{ width: `${pctUsed}%`, backgroundColor: meta.color }}
-                        />
-                      </div>
-
-                      <div className="mt-2 flex items-center justify-between text-xs">
-                        <span className="text-slate-600">
-                          Executado:{' '}
-                          <strong className="font-mono-num text-slate-900">
-                            {formatCurrency(prog.executed, true)}
-                          </strong>{' '}
-                          / {formatCurrency(prog.ceiling4Years, true)}
-                        </span>
-                        <span
-                          className={`font-mono-num font-bold ${
-                            available < 150_000 ? 'text-rose-600' : 'text-emerald-700'
-                          }`}
-                        >
-                          Saldo: {formatCurrency(available, true)}
-                        </span>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* PPA Reallocation Control */}
-            <div className="rounded-xl border border-slate-200 bg-white p-5">
-              <div className="flex items-center gap-2">
-                <ArrowLeftRight className="h-4 w-4 text-sky-600" />
-                <h3 className="font-display text-base font-bold text-slate-900">
-                  Remanejamento de Dotação do PPA (Projeto de Lei na Câmara)
-                </h3>
-              </div>
-              <p className="mt-1 text-xs text-slate-500">
-                Transfira teto plurianual entre dimensões para viabilizar novas obras ou políticas públicas. Requer apoio mínimo de 35% na Câmara Municipal.
-              </p>
-
-              <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-4">
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600">
-                    Retirar de
-                  </label>
-                  <select
-                    value={fromDim}
-                    onChange={(e) => setFromDim(e.target.value as PpaDimension)}
-                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800"
-                  >
-                    {(Object.keys(PPA_DIMENSION_META) as PpaDimension[]).map((d) => (
-                      <option key={d} value={d}>
-                        {PPA_DIMENSION_META[d].shortLabel} (Saldo:{' '}
-                        {formatCurrency(Math.max(0, ppa[d].ceiling4Years - ppa[d].executed), true)})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600">
-                    Reforçar em
-                  </label>
-                  <select
-                    value={toDim}
-                    onChange={(e) => setToDim(e.target.value as PpaDimension)}
-                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800"
-                  >
-                    {(Object.keys(PPA_DIMENSION_META) as PpaDimension[]).map((d) => (
-                      <option key={d} value={d}>
-                        {PPA_DIMENSION_META[d].shortLabel}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600">Valor</label>
-                  <select
-                    value={reallocAmount}
-                    onChange={(e) => setReallocAmount(Number(e.target.value))}
-                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono-num text-xs font-medium text-slate-800"
-                  >
-                    <option value={150_000}>R$ 150 mil</option>
-                    <option value={250_000}>R$ 250 mil</option>
-                    <option value={500_000}>R$ 500 mil</option>
-                    <option value={800_000}>R$ 800 mil</option>
-                  </select>
-                </div>
-
-                <div className="flex items-end">
-                  <button
-                    type="button"
-                    disabled={fromDim === toDim}
-                    onClick={() => onReallocatePpa(fromDim, toDim, reallocAmount)}
-                    className="w-full rounded-lg bg-sky-600 px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-sky-700 disabled:cursor-not-allowed disabled:bg-slate-300"
-                  >
-                    Aprovar Remanejamento
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
+          <PpaBuilderPanel
+            gameState={gameState}
+            onUpdatePpaDraft={onUpdatePpaDraft}
+            onSubmitNewPpa={onSubmitNewPpa}
+          />
         )}
 
         {/* ===================== TAB 3: LDO (7 DECISÕES REAIS) ===================== */}
         {activeTab === 'ldo' && (
           <div className="mt-6 space-y-5">
-            <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-5 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <h3 className="font-display text-base font-bold text-slate-900">
-                  Lei de Diretrizes Orçamentárias (LDO) — As 7 Decisões Reais
-                </h3>
-                <p className="mt-0.5 text-xs text-slate-500">
-                  Configure abaixo as regras fiscais, de pessoal e de contingenciamento. Elas entram automaticamente na virada do ano ou podem ser sancionadas imediatamente via Câmara.
-                </p>
+            {/* Governability & Chamber Thermometer */}
+            <div
+              className={`flex flex-col gap-3 rounded-xl border p-4 sm:flex-row sm:items-center sm:justify-between ${
+                govProfile.tier === 'popular'
+                  ? 'border-emerald-200 bg-emerald-50/70'
+                  : govProfile.tier === 'impopular'
+                    ? 'border-rose-200 bg-rose-50/70'
+                    : 'border-slate-200 bg-white'
+              }`}
+            >
+              <div className="flex items-start gap-3">
+                <Landmark
+                  className={`mt-0.5 h-5 w-5 shrink-0 ${
+                    govProfile.tier === 'popular'
+                      ? 'text-emerald-700'
+                      : govProfile.tier === 'impopular'
+                        ? 'text-rose-700'
+                        : 'text-sky-600'
+                  }`}
+                />
+                <div>
+                  <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-slate-900">
+                    <span>Termômetro de Governabilidade: {govProfile.label}</span>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono-num">
+                      Aprovação {gameState.approval}% · Câmara {gameState.chamberSupport}%
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-xs text-slate-600">{govProfile.shortDesc}</p>
+                  <p className="mt-1 text-[11px] font-semibold text-slate-700">
+                    {ldoSubmittedThisYear ? (
+                      <span className="text-emerald-700">
+                        LDO do Ano {gameState.year} já protocolada e aprovada dentro do calendário legal.
+                      </span>
+                    ) : gameState.month <= LDO_DEADLINE_MONTH ? (
+                      <span className="text-amber-800">
+                        Prazo legal da LDO: até Abril (Mês 4) do Ano {gameState.year} · Clique ao lado para protocolar e evitar LDO restritiva.
+                      </span>
+                    ) : (
+                      <span className="text-rose-700">
+                        Prazo de Abril ultrapassado (LDO restritiva imposta). Protocole uma nova LDO acima para regularizar.
+                      </span>
+                    )}
+                  </p>
+                </div>
               </div>
+
               <button
                 type="button"
                 onClick={onApplyLdoImmediate}
                 className="flex items-center justify-center gap-1.5 rounded-lg bg-sky-600 px-4 py-2.5 text-xs font-bold text-white transition-colors hover:bg-sky-700 whitespace-nowrap shrink-0"
               >
                 <FileText className="h-4 w-4" />
-                <span>Sancionar LDO Agora</span>
+                <span>
+                  {ldoSubmittedThisYear
+                    ? `Revisar LDO Agora (${ldoVoteOdds.chance}% chance)`
+                    : `Protocolar LDO na Câmara (${ldoVoteOdds.chance}% chance)`}
+                </span>
               </button>
+            </div>
+
+            <div className="flex flex-col gap-2 rounded-xl border border-slate-200 bg-white px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h3 className="font-display text-base font-bold text-slate-900">
+                  Lei de Diretrizes Orçamentárias (LDO) — As 7 Decisões Reais
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Configure abaixo as regras fiscais, de pessoal, tributos e emendas. Elas entram automaticamente na virada do ano ou passam por votação imediata na Câmara acima.
+                </p>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -922,9 +1089,14 @@ export const GabinetePanel: React.FC<GabinetePanelProps> = ({
                     className="mt-3 w-full accent-sky-600"
                   />
                   <div className="mt-1 flex justify-between text-[11px] text-slate-500">
-                    <span>1,2% (Mínimo legal · menor apoio)</span>
-                    <span>2,0% (Alto apoio na Câmara)</span>
+                    <span>1,2% (Mínimo legal · -0,8%/mês)</span>
+                    <span>2,0% (Resgate político · +3,2%/mês)</span>
                   </div>
+                  {govProfile.tier === 'impopular' && (
+                    <div className="mt-2.5 rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-[11px] text-amber-900">
+                      <strong>Dica de Governabilidade:</strong> Sua baixa popularidade está reduzindo o Apoio na Câmara em -2%/mês. Elevar as Emendas para 1,8%–2,0% compensa a erosão e recupera votos para aprovar leis.
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -1080,140 +1252,314 @@ export const GabinetePanel: React.FC<GabinetePanelProps> = ({
         {/* ===================== TAB 4: POLÍTICAS PÚBLICAS CONTÍNUAS ===================== */}
         {activeTab === 'politicas' && (
           <div className="mt-6 space-y-6">
-            {/* Summary indicators */}
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white p-4">
-                <div className="flex items-center gap-3">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-blue-50 text-blue-700">
-                    <Shield className="h-5 w-5" />
+            {/* Summary indicators (Saúde 15%, Educação 25%, Segurança, Social, Lazer/Cultura) */}
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+              <div className="rounded-xl border border-slate-200 bg-white p-3.5">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-rose-50 text-rose-700">
+                    <HeartPulse className="h-4.5 w-4.5" />
                   </div>
-                  <div>
-                    <div className="text-xs font-medium text-slate-500">Segurança Pública</div>
-                    <div className="font-mono-num text-lg font-bold text-slate-900">
-                      Índice {metrics.safetyIndex}/100
-                    </div>
-                  </div>
-                </div>
-                <div className="text-right text-xs text-slate-500">
-                  Saldo PPA Segurança
-                  <div className="font-mono-num font-bold text-slate-900">
-                    {formatCurrency(
-                      Math.max(0, ppa.seguranca.ceiling4Years - ppa.seguranca.executed),
-                      true
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white p-4">
-                <div className="flex items-center gap-3">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-violet-50 text-violet-700">
-                    <Users className="h-5 w-5" />
-                  </div>
-                  <div>
-                    <div className="text-xs font-medium text-slate-500">
-                      Desenvolvimento Social e Emprego
-                    </div>
-                    <div className="font-mono-num text-lg font-bold text-slate-900">
-                      Índice {metrics.socialIndex}/100
-                    </div>
-                  </div>
-                </div>
-                <div className="text-right text-xs text-slate-500">
-                  Saldo PPA Social
-                  <div className="font-mono-num font-bold text-slate-900">
-                    {formatCurrency(
-                      Math.max(0, ppa.social.ceiling4Years - ppa.social.executed),
-                      true
-                    )}
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Policy Cards */}
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-              {PUBLIC_POLICIES.map((policy) => {
-                const isActive = activePolicies.includes(policy.id);
-                const ppaProg = ppa[policy.dimension];
-                const ppaAvail = ppaProg.ceiling4Years - ppaProg.executed;
-                const canLaunch =
-                  !isActive && gameState.cash >= policy.setupCost && ppaAvail >= policy.setupCost;
-
-                return (
-                  <div
-                    key={policy.id}
-                    className={`flex flex-col justify-between rounded-xl border p-4 ${
-                      isActive
-                        ? 'border-emerald-300 bg-emerald-50/40'
-                        : 'border-slate-200 bg-white'
-                    }`}
-                  >
-                    <div>
-                      <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500">
-                        <span>{PPA_DIMENSION_META[policy.dimension].shortLabel}</span>
-                        {isActive ? (
-                          <span className="flex items-center gap-1 text-emerald-700">
-                            <CheckCircle2 className="h-3.5 w-3.5" /> Em execução
-                          </span>
-                        ) : (
-                          <span>Disponível</span>
-                        )}
-                      </div>
-                      <h4 className="mt-1 font-display text-sm font-bold text-slate-900">
-                        {policy.name}
-                      </h4>
-                      <p className="mt-1 text-xs leading-relaxed text-slate-600">
-                        {policy.description}
-                      </p>
-
-                      <div className="mt-3 space-y-1 border-t border-slate-100 pt-2.5 text-xs text-slate-600">
-                        <div className="flex justify-between">
-                          <span>Implantação (PPA):</span>
-                          <strong className="font-mono-num text-slate-900">
-                            {formatCurrency(policy.setupCost, true)}
-                          </strong>
-                        </div>
-                        <div className="flex justify-between">
-                          <span>Custeio + Folha/mês:</span>
-                          <strong className="font-mono-num text-slate-900">
-                            {formatCurrency(policy.opexMonthly + policy.personnelMonthly, true)}
-                          </strong>
-                        </div>
-                        <div className="flex justify-between">
-                          <span>Impacto:</span>
-                          <strong className="text-sky-700">
-                            +{policy.safetyOrSocialScore} pts · +{Math.round(policy.growthBoost * 100)}% economia
-                          </strong>
-                        </div>
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      disabled={!isActive && !canLaunch}
-                      onClick={() => onTogglePolicy(policy.id)}
-                      className={`mt-4 flex w-full items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold transition-colors ${
-                        isActive
-                          ? 'border border-rose-200 bg-white text-rose-700 hover:bg-rose-50'
-                          : canLaunch
-                            ? 'bg-sky-600 text-white hover:bg-sky-700'
-                            : 'cursor-not-allowed bg-slate-200 text-slate-500'
+                  <div className="min-w-0">
+                    <div className="truncate text-[11px] font-medium text-slate-500">Saúde · Piso 15%</div>
+                    <div
+                      className={`font-mono-num text-base font-extrabold ${
+                        fiscal.healthSpendPct >= CONSTITUTIONAL_HEALTH_MIN
+                          ? 'text-emerald-700'
+                          : 'text-rose-600'
                       }`}
                     >
-                      <Sparkles className="h-3.5 w-3.5" />
-                      <span>
-                        {isActive
-                          ? 'Suspender Programa'
-                          : ppaAvail < policy.setupCost
-                            ? 'Sem Saldo no PPA'
-                            : 'Implantar Política'}
-                      </span>
-                    </button>
+                      {formatPct(fiscal.healthSpendPct)}
+                    </div>
                   </div>
-                );
-              })}
+                </div>
+                <div className="mt-1.5 font-mono-num text-[11px] text-rose-700">
+                  Programas: +{formatPct(fiscal.healthPoliciesContributionPct)}
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-white p-3.5">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-amber-50 text-amber-700">
+                    <BookOpen className="h-4.5 w-4.5" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="truncate text-[11px] font-medium text-slate-500">Educação · Piso 25%</div>
+                    <div
+                      className={`font-mono-num text-base font-extrabold ${
+                        fiscal.educationSpendPct >= CONSTITUTIONAL_EDUCATION_MIN
+                          ? 'text-emerald-700'
+                          : 'text-rose-600'
+                      }`}
+                    >
+                      {formatPct(fiscal.educationSpendPct)}
+                    </div>
+                  </div>
+                </div>
+                <div className="mt-1.5 font-mono-num text-[11px] text-amber-800">
+                  Programas: +{formatPct(fiscal.educationPoliciesContributionPct)}
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-white p-3.5">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-700">
+                    <Shield className="h-4.5 w-4.5" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="truncate text-[11px] font-medium text-slate-500">Segurança</div>
+                    <div className="font-mono-num text-base font-extrabold text-slate-900">
+                      {metrics.safetyIndex}/100
+                    </div>
+                  </div>
+                </div>
+                <div className="mt-1.5 text-[11px] text-slate-500">Índice urbano</div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-white p-3.5">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-violet-50 text-violet-700">
+                    <Users className="h-4.5 w-4.5" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="truncate text-[11px] font-medium text-slate-500">Desenv. Social</div>
+                    <div className="font-mono-num text-base font-extrabold text-slate-900">
+                      {metrics.socialIndex}/100
+                    </div>
+                  </div>
+                </div>
+                <div className="mt-1.5 text-[11px] text-slate-500">Proteção e emprego</div>
+              </div>
+
+              <div className="col-span-2 rounded-xl border border-slate-200 bg-white p-3.5 lg:col-span-1">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700">
+                    <Trees className="h-4.5 w-4.5" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="truncate text-[11px] font-medium text-slate-500">Lazer e Cultura</div>
+                    <div className="font-mono-num text-base font-extrabold text-slate-900">
+                      {metrics.avgLeisureCoverage}%
+                    </div>
+                  </div>
+                </div>
+                <div className="mt-1.5 text-[11px] text-slate-500">Cobertura média</div>
+              </div>
             </div>
+
+            {/* Section 1: Programas Finalísticos de Saúde (15%) e Educação (25%) */}
+            {[
+              {
+                title: 'Programas Finalísticos de Saúde (15% CF) e Educação (25% MDE)',
+                subtitle:
+                  'Computam 100% nos mínimos constitucionais e permitem ajustar a intensidade (Básico, Intermediário ou Pleno) para calibrar o investimento mensal e a aprovação popular.',
+                items: PUBLIC_POLICIES.filter(
+                  (p) => p.dimension === 'saude' || p.dimension === 'educacao'
+                ),
+              },
+              {
+                title: 'Programas de Segurança Pública, Desenvolvimento Social e Lazer/Cultura',
+                subtitle:
+                  'Elevam segurança, renda, atividade comercial (ISS) e bem-estar nos bairros sem exigir terrenos no mapa.',
+                items: PUBLIC_POLICIES.filter(
+                  (p) => p.dimension !== 'saude' && p.dimension !== 'educacao'
+                ),
+              },
+            ].map((group) => (
+              <div key={group.title} className="space-y-3">
+                <div>
+                  <h3 className="font-display text-base font-bold text-slate-900">{group.title}</h3>
+                  <p className="text-xs text-slate-500">{group.subtitle}</p>
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+                  {group.items.map((policy) => {
+                    const isActive = activePolicies.includes(policy.id);
+                    const costInfo = getEffectivePolicyCost(
+                      gameState.ppaActive,
+                      policy.id,
+                      discountSuspended
+                    );
+                    const blockedDuodecimo = !isActive && budgetCalendar.duodecimoActive;
+                    const hasCash = gameState.cash >= costInfo.effectiveCost;
+                    const level: PolicyIntensity = policy.supportsIntensity
+                      ? (gameState.policyLevels[policy.id] ?? 'basico')
+                      : 'basico';
+                    const intensityMeta = POLICY_INTENSITY_META[level];
+                    const monthlyCost = Math.round(
+                      (policy.opexMonthly + policy.personnelMonthly * gameState.salaryMultiplier) *
+                        intensityMeta.costMultiplier
+                    );
+                    const isHealth = policy.dimension === 'saude';
+                    const isEdu = policy.dimension === 'educacao';
+                    const exactConstPct = isActive
+                      ? (fiscal.policyConstitutionalPctById[policy.id] ?? 0)
+                      : Number(
+                          ((monthlyCost / Math.max(100_000, fiscal.constitutionalBase)) * 100).toFixed(1)
+                        );
+
+                    return (
+                      <div
+                        key={policy.id}
+                        className={`flex flex-col justify-between rounded-xl border p-4 ${
+                          isActive
+                            ? 'border-emerald-300 bg-emerald-50/40'
+                            : 'border-slate-200 bg-white'
+                        }`}
+                      >
+                        <div>
+                          <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-slate-500">
+                            <span
+                              className={
+                                isHealth
+                                  ? 'font-bold text-rose-700'
+                                  : isEdu
+                                    ? 'font-bold text-amber-700'
+                                    : ''
+                              }
+                            >
+                              {PPA_DIMENSION_META[policy.dimension].shortLabel}
+                              {isHealth ? ' · Art. 198 (15%)' : isEdu ? ' · Art. 212 (25%)' : ''}
+                            </span>
+                            {isActive ? (
+                              <span className="flex items-center gap-1 text-emerald-700">
+                                <CheckCircle2 className="h-3.5 w-3.5" /> Em execução
+                              </span>
+                            ) : blockedDuodecimo ? (
+                              <span className="rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold text-rose-800">
+                                Bloqueado (Duodécimos)
+                              </span>
+                            ) : costInfo.inPpa ? (
+                              <span className="rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">
+                                No PPA: 1 restante
+                              </span>
+                            ) : (
+                              <span className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                                {discountSuspended
+                                  ? 'PPA atrasado: +35%'
+                                  : 'Fora do PPA: +35% / Lei'}
+                              </span>
+                            )}
+                          </div>
+
+                          <h4 className="mt-1.5 font-display text-sm font-bold text-slate-900">
+                            {policy.name}
+                          </h4>
+                          <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                            {policy.description}
+                          </p>
+
+                          {/* 3-Tier Adjustable Intensity Selector for Health & Education Finalistic Programs */}
+                          {policy.supportsIntensity && (
+                            <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-2">
+                              <div className="flex items-center justify-between text-[11px]">
+                                <span className="font-semibold text-slate-600">
+                                  Intensidade do Programa
+                                </span>
+                                <span
+                                  className={`font-mono-num font-bold ${
+                                    isHealth ? 'text-rose-700' : 'text-amber-700'
+                                  }`}
+                                >
+                                  +{formatPct(exactConstPct)} {isHealth ? 'na Saúde' : 'na Educação'}
+                                </span>
+                              </div>
+                              <div className="mt-1.5 grid grid-cols-3 gap-1">
+                                {POLICY_INTENSITY_ORDER.map((tier) => {
+                                  const selected = level === tier;
+                                  return (
+                                    <button
+                                      key={tier}
+                                      type="button"
+                                      onClick={() => onChangePolicyLevel(policy.id, tier)}
+                                      className={`rounded-md px-2 py-1 text-[11px] font-bold transition-colors ${
+                                        selected
+                                          ? isHealth
+                                            ? 'bg-rose-600 text-white'
+                                            : 'bg-amber-600 text-white'
+                                          : 'bg-white text-slate-600 hover:bg-slate-100'
+                                      }`}
+                                    >
+                                      {POLICY_INTENSITY_META[tier].shortLabel}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          )}
+
+                          <div className="mt-3 space-y-1 border-t border-slate-100 pt-2.5 text-xs text-slate-600">
+                            <div className="flex justify-between">
+                              <span>
+                                {costInfo.inPpa ? 'Implantação (No PPA):' : 'Implantação (+35%):'}
+                              </span>
+                              <strong
+                                className={`font-mono-num ${
+                                  !isActive && !hasCash
+                                    ? 'text-rose-600'
+                                    : costInfo.inPpa
+                                      ? 'text-slate-900'
+                                      : 'text-amber-800'
+                                }`}
+                              >
+                                {formatCurrency(costInfo.effectiveCost, true)}
+                              </strong>
+                            </div>
+                            <div className="flex justify-between">
+                              <span>Custeio + Folha/mês:</span>
+                              <strong className="font-mono-num text-slate-900">
+                                {formatCurrency(monthlyCost, true)}
+                              </strong>
+                            </div>
+                            <div className="flex justify-between">
+                              <span>Impacto:</span>
+                              <strong className="text-sky-700">
+                                {policy.supportsIntensity
+                                  ? `+${Math.round(policy.safetyOrSocialScore * intensityMeta.coverageMultiplier)}% cob. · +${formatPct(exactConstPct)} piso`
+                                  : `+${policy.safetyOrSocialScore} pts · +${Math.round(policy.growthBoost * 100)}% economia`}
+                              </strong>
+                            </div>
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={!isActive && (!hasCash || blockedDuodecimo)}
+                          onClick={() => onTogglePolicy(policy.id)}
+                          className={`mt-4 flex w-full items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold transition-colors ${
+                            isActive
+                              ? 'border border-rose-200 bg-white text-rose-700 hover:bg-rose-50'
+                              : !hasCash || blockedDuodecimo
+                                ? 'cursor-not-allowed bg-slate-200 text-slate-500'
+                                : costInfo.inPpa
+                                  ? 'bg-sky-600 text-white hover:bg-sky-700'
+                                  : 'bg-amber-600 text-white hover:bg-amber-700'
+                          }`}
+                        >
+                          {blockedDuodecimo ? (
+                            <Lock className="h-3.5 w-3.5" />
+                          ) : isActive || costInfo.inPpa ? (
+                            <Sparkles className="h-3.5 w-3.5" />
+                          ) : (
+                            <Gavel className="h-3.5 w-3.5" />
+                          )}
+                          <span>
+                            {isActive
+                              ? 'Suspender Programa'
+                              : blockedDuodecimo
+                                ? 'Bloqueado (LOA em Duodécimos)'
+                                : !hasCash
+                                  ? 'Caixa Insuficiente'
+                                  : costInfo.inPpa
+                                    ? 'Implantar Política (No PPA)'
+                                    : 'Pedir Crédito Especial (+35%)'}
+                          </span>
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
           </div>
         )}
       </div>

@@ -1,9 +1,15 @@
-import { BUILDING_BY_ID, CONTINGENCY_LABELS, PUBLIC_POLICIES } from '../data/catalog';
+import {
+  BUILDING_BY_ID,
+  CONTINGENCY_LABELS,
+  POLICY_INTENSITY_META,
+  PUBLIC_POLICIES,
+} from '../data/catalog';
 import {
   CityMetrics,
   FiscalBreakdown,
   LdoState,
   LrfStatus,
+  PolicyIntensity,
   TileData,
 } from '../types/game';
 
@@ -22,7 +28,8 @@ export function getLrfStatus(pct: number): LrfStatus {
 
 export function calculateCityMetrics(
   grid: TileData[][],
-  activePolicies: string[]
+  activePolicies: string[],
+  policyLevels: Record<string, PolicyIntensity> = {}
 ): CityMetrics {
   let houses = 0;
   let shops = 0;
@@ -75,12 +82,20 @@ export function calculateCityMetrics(
 
   let safetyIndex = 36;
   let socialIndex = 38;
+  let leisurePolicyBonus = 0;
+  let healthPolicyBonus = 0;
+  let educationPolicyBonus = 0;
 
   for (const policyId of activePolicies) {
     const p = PUBLIC_POLICIES.find((item) => item.id === policyId);
     if (!p) continue;
+    const level: PolicyIntensity = p.supportsIntensity ? (policyLevels[policyId] ?? 'basico') : 'basico';
+    const covMult = POLICY_INTENSITY_META[level].coverageMultiplier;
     if (p.dimension === 'seguranca') safetyIndex += p.safetyOrSocialScore;
     if (p.dimension === 'social') socialIndex += p.safetyOrSocialScore;
+    if (p.dimension === 'lazer') leisurePolicyBonus += Math.round(p.safetyOrSocialScore * 0.7);
+    if (p.dimension === 'saude') healthPolicyBonus += Math.round(p.safetyOrSocialScore * covMult);
+    if (p.dimension === 'educacao') educationPolicyBonus += Math.round(p.safetyOrSocialScore * covMult);
   }
 
   const divisor = Math.max(1, urbanTiles);
@@ -90,12 +105,12 @@ export function calculateCityMetrics(
     houses,
     shops,
     industries,
-    avgHealthCoverage: Math.min(100, Math.round(sumHealth / divisor)),
-    avgEducationCoverage: Math.min(100, Math.round(sumEdu / divisor)),
+    avgHealthCoverage: Math.min(100, Math.round(sumHealth / divisor) + healthPolicyBonus),
+    avgEducationCoverage: Math.min(100, Math.round(sumEdu / divisor) + educationPolicyBonus),
     avgWaterCoverage: Math.min(100, Math.round(sumWater / divisor)),
     avgSewageCoverage: Math.min(100, Math.round(sumSewage / divisor)),
     avgEnergyCoverage: Math.min(100, Math.round(sumEnergy / divisor)),
-    avgLeisureCoverage: Math.min(100, Math.round(sumLeisure / divisor)),
+    avgLeisureCoverage: Math.min(100, Math.round(sumLeisure / divisor) + leisurePolicyBonus),
     safetyIndex: Math.min(100, Math.round(safetyIndex)),
     socialIndex: Math.min(100, Math.round(socialIndex)),
     understaffedBuildings,
@@ -107,21 +122,25 @@ export function calculateFiscalBreakdown(params: {
   metrics: CityMetrics;
   ldo: LdoState;
   activePolicies: string[];
+  policyLevels?: Record<string, PolicyIntensity>;
   cash: number;
   capexThisMonth: number;
   itbiBonusMonth: number;
   salaryMultiplier: number;
   debtConsolidated?: number;
+  revenueShockFactor?: number;
 }): FiscalBreakdown {
   const {
     grid,
     metrics,
     ldo,
     activePolicies,
+    policyLevels = {},
     cash,
     capexThisMonth,
     itbiBonusMonth,
     salaryMultiplier,
+    revenueShockFactor = 1.0,
   } = params;
 
   // 1. RECEITAS PRÓPRIAS (mensais)
@@ -184,16 +203,40 @@ export function calculateFiscalBreakdown(params: {
     }
   }
 
-  // Políticas Públicas Contínuas
+  // Políticas Públicas Contínuas (inclui Programas Finalísticos de Saúde e Educação com 3 intensidades)
   let personnelPolicies = 0;
   let opexPolicies = 0;
   let policyGrowthMult = 1.0;
+  let healthPoliciesSpend = 0;
+  let educationPoliciesSpend = 0;
+  const policySpendById: Record<string, number> = {};
+
   for (const policyId of activePolicies) {
     const policy = PUBLIC_POLICIES.find((p) => p.id === policyId);
     if (!policy) continue;
-    personnelPolicies += policy.personnelMonthly * salaryMultiplier;
-    opexPolicies += policy.opexMonthly;
+    const level: PolicyIntensity = policy.supportsIntensity
+      ? (policyLevels[policyId] ?? 'basico')
+      : 'basico';
+    const costMult = POLICY_INTENSITY_META[level].costMultiplier;
+    const pCost = policy.personnelMonthly * salaryMultiplier * costMult;
+    const oCost = policy.opexMonthly * costMult;
+
+    personnelPolicies += pCost;
+    opexPolicies += oCost;
     policyGrowthMult += policy.growthBoost * 0.35;
+
+    const totalProg = pCost + oCost;
+    if (policy.dimension === 'saude') {
+      healthDirectSpend += totalProg;
+      healthPoliciesSpend += totalProg;
+      policySpendById[policyId] = totalProg;
+    } else if (policy.dimension === 'educacao') {
+      educationDirectSpend += totalProg;
+      educationPoliciesSpend += totalProg;
+      policySpendById[policyId] = totalProg;
+    } else if (policy.dimension === 'lazer') {
+      leisureSpend += totalProg;
+    }
   }
 
   // LDO Tax Rules
@@ -220,10 +263,11 @@ export function calculateFiscalBreakdown(params: {
         (0.65 + (metrics.avgWaterCoverage + metrics.avgSewageCoverage) / 400)
   );
 
-  // 2. TRANSFERÊNCIAS CONSTITUCIONAIS E LEGAIS
-  const fpm = Math.round(135_000 + Math.sqrt(metrics.population) * 2_250);
+  // 2. TRANSFERÊNCIAS CONSTITUCIONAIS E LEGAIS (sujeitas a choque econômico em FPM/ICMS)
+  const fpm = Math.round((135_000 + Math.sqrt(metrics.population) * 2_250) * revenueShockFactor);
   const icms = Math.round(
-    78_000 + industrialScore * 11_500 + commercialScore * 6_400 + metrics.population * 12
+    (78_000 + industrialScore * 11_500 + commercialScore * 6_400 + metrics.population * 12) *
+      revenueShockFactor
   );
   const ipva = Math.round(24_000 + roadCount * 360 + metrics.population * 9.5);
   const fundeb = Math.round(48_000 + Math.min(metrics.population * 0.28, eduCapacity * 0.45) * 95);
@@ -344,6 +388,19 @@ export function calculateFiscalBreakdown(params: {
   const healthSpendPct = Number(((totalHealthSpend / constitutionalBase) * 100).toFixed(1));
   const educationSpendPct = Number(((totalEducationSpend / constitutionalBase) * 100).toFixed(1));
 
+  const healthPoliciesContributionPct = Number(
+    (((healthPoliciesSpend * healthCutPenalty) / constitutionalBase) * 100).toFixed(1)
+  );
+  const educationPoliciesContributionPct = Number(
+    (((educationPoliciesSpend * healthCutPenalty) / constitutionalBase) * 100).toFixed(1)
+  );
+  const policyConstitutionalPctById: Record<string, number> = {};
+  for (const [pid, spend] of Object.entries(policySpendById)) {
+    policyConstitutionalPctById[pid] = Number(
+      (((spend * healthCutPenalty) / constitutionalBase) * 100).toFixed(1)
+    );
+  }
+
   // Margem livre anual para investimentos na LOA
   const recurringMonthlyExpenses =
     personnelTotal + opexTotal + debtService + amendmentsCost + voluntaryTransfersCost;
@@ -383,6 +440,10 @@ export function calculateFiscalBreakdown(params: {
     lrfStatus,
     healthSpendPct,
     educationSpendPct,
+    constitutionalBase,
+    healthPoliciesContributionPct,
+    educationPoliciesContributionPct,
+    policyConstitutionalPctById,
     debtConsolidated,
     debtPctRcl: Number(debtPctRcl.toFixed(1)),
     freeInvestmentMarginAnnual,

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   AlertTriangle,
   Bell,
+  CalendarClock,
   CheckCircle2,
   Info,
   Landmark,
@@ -9,12 +10,14 @@ import {
   ShieldAlert,
   X,
 } from 'lucide-react';
+import { ActiveBudgetDeadline } from '../engine/budgetCalendar';
 import { ActiveView, AlertItem } from '../types/game';
 import { MONTH_NAMES } from '../utils/format';
 
 interface ViewSwitcherAndAlertsProps {
   activeView: ActiveView;
   alerts: AlertItem[];
+  urgentDeadline: ActiveBudgetDeadline | null;
   onSwitchView: (view: ActiveView) => void;
   onMarkAlertsRead: () => void;
 }
@@ -22,6 +25,7 @@ interface ViewSwitcherAndAlertsProps {
 export const ViewSwitcherAndAlerts: React.FC<ViewSwitcherAndAlertsProps> = ({
   activeView,
   alerts,
+  urgentDeadline,
   onSwitchView,
   onMarkAlertsRead,
 }) => {
@@ -61,11 +65,35 @@ export const ViewSwitcherAndAlerts: React.FC<ViewSwitcherAndAlertsProps> = ({
             className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
               activeView === 'gabinete'
                 ? 'bg-sky-600 text-white'
-                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                : urgentDeadline
+                  ? urgentDeadline.severity === 'overdue'
+                    ? 'bg-rose-50 text-rose-800 hover:bg-rose-100'
+                    : 'bg-amber-50 text-amber-900 hover:bg-amber-100'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
             }`}
           >
             <Landmark className="h-3.5 w-3.5" />
             <span>Gabinete &amp; Planejamento</span>
+            {urgentDeadline && (
+              <span
+                className={`ml-0.5 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-extrabold ${
+                  activeView === 'gabinete'
+                    ? 'bg-white/20 text-white'
+                    : urgentDeadline.severity === 'overdue'
+                      ? 'bg-rose-600 text-white'
+                      : 'bg-amber-500 text-white'
+                }`}
+              >
+                <CalendarClock className="h-2.5 w-2.5" />
+                <span>
+                  {urgentDeadline.severity === 'overdue'
+                    ? 'Atraso'
+                    : urgentDeadline.monthsRemaining === 0
+                      ? 'Último mês'
+                      : 'Prazo 1m'}
+                </span>
+              </span>
+            )}
           </button>
 
           <span className="mx-0.5 h-5 w-px bg-slate-200" aria-hidden="true" />

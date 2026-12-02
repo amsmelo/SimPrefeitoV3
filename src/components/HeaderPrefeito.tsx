@@ -103,14 +103,30 @@ export const HeaderPrefeito: React.FC<HeaderPrefeitoProps> = ({
         <span className="hidden h-5 w-px bg-slate-200 sm:block" aria-hidden="true" />
 
         {/* Aprovação Popular */}
-        <div className="flex items-center gap-1.5 whitespace-nowrap shrink-0">
+        <div
+          className="flex items-center gap-1.5 whitespace-nowrap shrink-0"
+          title={
+            approval >= 65
+              ? 'Prefeito Popular: +15% nas votações da Câmara e metade do desgaste político'
+              : approval < 45
+                ? 'Prefeito Impopular: -2%/mês na Câmara, -20% em votações e rigor dobrado do TCE'
+                : 'Governabilidade Estável'
+          }
+        >
           <Users
             className={`h-4 w-4 ${
-              approval >= 60 ? 'text-sky-600' : approval >= 40 ? 'text-amber-600' : 'text-rose-600'
+              approval >= 65 ? 'text-emerald-600' : approval >= 45 ? 'text-sky-600' : 'text-rose-600'
             }`}
           />
           <div className="leading-tight">
-            <div className="hidden text-[10px] font-medium text-slate-500 md:block">Aprovação</div>
+            <div className="hidden text-[10px] font-medium text-slate-500 md:block">
+              Aprovação{' '}
+              {approval >= 65 ? (
+                <span className="font-semibold text-emerald-700">· Popular</span>
+              ) : approval < 45 ? (
+                <span className="font-semibold text-rose-600">· Impopular</span>
+              ) : null}
+            </div>
             <div className="font-mono-num text-xs font-bold text-slate-900 sm:text-sm">
               {approval}%
             </div>

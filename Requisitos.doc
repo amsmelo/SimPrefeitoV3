@@ -1,0 +1,315 @@
+<html xmlns:o="urn:schemas-microsoft-com:office:office"
+      xmlns:w="urn:schemas-microsoft-com:office:word"
+      xmlns="http://www.w3.org/TR/REC-html40"
+      lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <title>Requisitos e Regras de Negócio — SimPrefeito</title>
+  <style>
+    body {
+      font-family: Calibri, Arial, Helvetica, sans-serif;
+      color: #1e293b;
+      line-height: 1.5;
+      margin: 28pt 36pt;
+      font-size: 11pt;
+    }
+    h1 {
+      font-size: 20pt;
+      color: #0369a1;
+      border-bottom: 2px solid #0284c7;
+      padding-bottom: 6pt;
+      margin-bottom: 8pt;
+    }
+    h2 {
+      font-size: 14pt;
+      color: #0f172a;
+      margin-top: 20pt;
+      margin-bottom: 6pt;
+      border-bottom: 1px solid #cbd5e1;
+      padding-bottom: 3pt;
+    }
+    h3 {
+      font-size: 11.5pt;
+      color: #0369a1;
+      margin-top: 12pt;
+      margin-bottom: 4pt;
+    }
+    p {
+      margin: 4pt 0 8pt 0;
+    }
+    ul, ol {
+      margin: 4pt 0 10pt 18pt;
+      padding: 0;
+    }
+    li {
+      margin-bottom: 4pt;
+    }
+    .subtitle {
+      font-size: 11pt;
+      color: #475569;
+      margin-bottom: 16pt;
+    }
+    .callout {
+      background-color: #f0f9ff;
+      border: 1px solid #bae6fd;
+      padding: 10pt 12pt;
+      margin: 10pt 0;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 8pt 0 14pt 0;
+      font-size: 10pt;
+    }
+    th {
+      background-color: #e0f2fe;
+      color: #0f172a;
+      text-align: left;
+      padding: 6pt 8pt;
+      border: 1px solid #cbd5e1;
+      font-weight: bold;
+    }
+    td {
+      padding: 5pt 8pt;
+      border: 1px solid #cbd5e1;
+      vertical-align: top;
+    }
+  </style>
+</head>
+<body>
+
+  <h1>SimPrefeito — Documento de Requisitos e Regras de Negócio</h1>
+  <p class="subtitle">
+    Descrição em linguagem simples das funcionalidades, mecânicas de simulação urbana, ciclo orçamentário brasileiro (PPA, LDO, LOA e LRF), gestão de crises e regras de negócio do jogo educativo municipal.
+  </p>
+
+  <h2>1. Visão Geral e Objetivo do Jogo</h2>
+  <p>
+    O <strong>SimPrefeito</strong> é um simulador urbano e fiscal em que o jogador assume a prefeitura de um município brasileiro durante um mandato de <strong>4 anos (48 turnos mensais)</strong>. O objetivo é fazer a cidade crescer com qualidade de vida, enfrentar crises reais de gestão, cumprir os prazos constitucionais das leis orçamentárias e manter as contas equilibradas segundo a <strong>Constituição Federal</strong> e a <strong>Lei de Responsabilidade Fiscal (LRF)</strong>.
+  </p>
+  <ul>
+    <li><strong>Tela Inicial:</strong> O jogador visualiza a cidade viva ao fundo, pode escolher o nome do município (padrão: <em>Nova Esperança</em>) e iniciar o mandato.</li>
+    <li><strong>Ponto de Partida Funcional:</strong> A partida começa no centro de um território amplo de <strong>36&times;36 lotes (1.296 tiles)</strong> já estruturado com um rio contínuo sinuoso, acesso à rodovia estadual, avenida principal com ponte isométrica, 1 Posto de Saúde (UBS), 1 Escola Municipal, 1 Reservatório de Água, 1 Subestação de Energia, 1 Praça Arborizada e bairros iniciais de casas, comércios e pequenas indústrias.</li>
+    <li><strong>Situação Inicial:</strong> Caixa disponível de <strong>R$ 1.850.000</strong>, Aprovação Popular em <strong>64%</strong>, Apoio na Câmara em <strong>60%</strong>, PPA herdado da gestão anterior no Ano 1 e LDO/LOA iniciais vigentes.</li>
+    <li><strong>Avanço do Tempo:</strong> O jogo funciona em turnos mensais. Ao clicar em <strong>Avançar Mês</strong> (ou pressionar a tecla <em>Espaço</em> no mapa), o município arrecada tributos, paga despesas, expande bairros privados, verifica prazos constitucionais e pode acionar eventos no <strong>Gabinete de Crise</strong>.</li>
+  </ul>
+
+  <h2>2. Navegação e Interface Principal</h2>
+  <ul>
+    <li><strong>Barra Superior Fixa:</strong> Mostra o nome da cidade, o período do mandato (Ano 1 a 4 e Mês 1 a 12), Caixa Disponível, Aprovação Popular (%), Apoio na Câmara (%), Status da LRF (Normal, Alerta, Prudencial ou Excedido), botão de som e botão <strong>Avançar Mês</strong>.</li>
+    <li><strong>Alternador de Visão Flutuante:</strong> Permite alternar instantaneamente entre o <strong>Mapa da Cidade</strong> e o <strong>Gabinete &amp; Planejamento</strong>, com indicador visual de urgência quando algum prazo constitucional (PPA, LDO ou LOA) está próximo ou vencido, além do painel de notificações do <strong>TCE</strong> e da <strong>Câmara</strong>.</li>
+    <li><strong>Banner do Chefe de Gabinete:</strong> No início de cada mês dentro da janela legal de envio de uma peça orçamentária pendente, exibe um lembrete com o prazo restante e botão direto <strong>Abrir Peça Agora</strong>.</li>
+    <li><strong>Widget Pulso da Cidade &amp; Plenário:</strong> Exibe o termômetro de clima na Câmara (<em>Base Aliada Favorável</em>, <em>Plenário Dividido</em>, <em>Oposição em Alta</em> ou <em>Crise Institucional</em>) e um feed vivo com falas de moradores, comerciantes e vereadores reagindo aos serviços, obras, votações e crises.</li>
+    <li><strong>Responsividade e Tema Diurno:</strong> Interface clara, ensolarada e adaptada para computadores, tablets e celulares (com suporte a gestos de arrastar e pinça de zoom).</li>
+  </ul>
+
+  <h2>3. Funcionalidades e Regras do Mapa Urbano (36&times;36)</h2>
+
+  <h3>3.1 Controles, Câmera e 8 Camadas Temáticas</h3>
+  <ul>
+    <li><strong>Movimentação e Zoom Amplo:</strong> É possível arrastar o mapa com limites suaves dentro da área municipal e ajustar o zoom entre a visão panorâmica completa do território de 36&times;36 lotes e o detalhe de cada quadra (mouse, pinça touch ou botões +, &minus; e Centralizar).</li>
+    <li><strong>Ferramentas Disponíveis:</strong> <em>Inspecionar</em> (exibe dados do lote, coberturas, PGV e déficit de equipe), <em>Construir</em> (7 categorias públicas nos portes P, M e G com indicação imediata se a obra está <em>No PPA</em> ou <em>Fora do PPA</em>) e <em>Demolir</em> (remove construções ou vias, protegendo o acesso da rodovia estadual).</li>
+    <li><strong>8 Mapas Temáticos (Overlays) com Legenda Dinâmica:</strong> O jogador pode alternar entre <em>Normal</em>, <em>Saúde</em>, <em>Escolas</em>, <em>Água</em>, <em>Esgoto</em>, <em>Energia</em>, <em>Lazer</em> e <em>IPTU / PGV</em>. Ao ativar qualquer camada temática, uma legenda flutuante exibe a escala de cores (0% Crítico &rarr; 50% Parcial &rarr; 100% Pleno) e a média municipal daquele indicador.</li>
+  </ul>
+
+  <h3>3.2 Regras de Terreno, Rio, Vias e Pontes</h3>
+  <ul>
+    <li><strong>Proteção do Rio:</strong> O rio atravessa todo o mapa de forma contínua com margens arenosas. Não é permitido aterrar nem construir edifícios públicos ou privados sobre a água.</li>
+    <li><strong>Conectividade Obrigatória de Vias:</strong> Novas ruas, avenidas ou vias expressas só podem ser construídas conectadas a uma via já existente (nunca isoladas).</li>
+    <li><strong>Pontes Automáticas:</strong> Quando uma via cruza o rio em linha reta, constrói-se automaticamente uma ponte isométrica (sem curvas sobre a água).</li>
+    <li><strong>Evolução e Proteção:</strong> Vias podem ser ampliadas (P &rarr; M &rarr; G) e o crescimento privado automático nunca sobrescreve vias, pontes, rios ou prédios públicos.</li>
+  </ul>
+
+  <h3>3.3 Obras Planejadas no PPA vs. Improviso (Crédito Especial)</h3>
+  <div class="callout">
+    <strong>Planejamento Recompensado:</strong> Construir uma obra ou lançar um programa que possui meta física disponível no PPA custa <strong>100% do valor base</strong>, executa imediatamente sem precisar de nova lei e concede <strong>+2% de Aprovação Popular</strong> por meta cumprida. Executar uma obra <strong>fora do PPA</strong> custa <strong>135% (+35% emergencial)</strong>, exige aprovar um <strong>Projeto de Lei de Crédito Especial na Câmara</strong>, desgasta o Apoio na Câmara e gera apontamento preventivo no TCE.
+  </div>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Categoria</th>
+        <th>Porte Pequeno (P)</th>
+        <th>Porte Médio (M)</th>
+        <th>Porte Grande (G)</th>
+        <th>Dimensão no PPA</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Infraestrutura Viária</td>
+        <td>Rua Local</td>
+        <td>Avenida Dupla</td>
+        <td>Via Expressa</td>
+        <td>Mobilidade</td>
+      </tr>
+      <tr>
+        <td>Saúde Pública</td>
+        <td>Posto de Saúde (UBS)</td>
+        <td>UPA 24 Horas</td>
+        <td>Hospital Municipal</td>
+        <td>Saúde</td>
+      </tr>
+      <tr>
+        <td>Educação</td>
+        <td>Creche Municipal</td>
+        <td>Escola Municipal</td>
+        <td>Complexo Educacional</td>
+        <td>Educação</td>
+      </tr>
+      <tr>
+        <td>Saneamento — Água</td>
+        <td>Reservatório Elevado</td>
+        <td>ETA Regional</td>
+        <td>Complexo de Abastecimento</td>
+        <td>Saneamento</td>
+      </tr>
+      <tr>
+        <td>Saneamento — Esgoto</td>
+        <td>Estação Elevatória</td>
+        <td>ETE Compacta</td>
+        <td>Complexo ETE</td>
+        <td>Saneamento</td>
+      </tr>
+      <tr>
+        <td>Energia</td>
+        <td>Subestação Municipal</td>
+        <td>Usina Solar Municipal</td>
+        <td>Parque Energético</td>
+        <td>Energia</td>
+      </tr>
+      <tr>
+        <td>Lazer</td>
+        <td>Praça Arborizada</td>
+        <td>Quadra Poliesportiva</td>
+        <td>Parque Urbano com Lago</td>
+        <td>Lazer</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3>3.4 Crescimento Privado Autônomo e Tráfego</h3>
+  <ul>
+    <li><strong>Expansão Automática:</strong> A cada mês, lotes vazios ao lado de ruas com infraestrutura recebem novas <strong>Casas</strong>, <strong>Comércios</strong> ou <strong>Indústrias</strong> e evoluem de porte (P &rarr; M &rarr; G) conforme água, energia, esgoto, saúde, educação e lazer melhoram.</li>
+    <li><strong>Tráfego Vivo:</strong> Carros e ônibus municipais circulam continuamente pelas vias e pontes conectadas.</li>
+  </ul>
+
+  <h2>4. Motor Fiscal, LRF e Mínimos Constitucionais</h2>
+
+  <h3>4.1 Receitas, RCL e Efeito Bola de Neve</h3>
+  <ul>
+    <li><strong>Receitas Próprias e Transferências:</strong> IPTU (PGV), ISS, ITBI, Taxas Municipais, FPM, ICMS, IPVA, Fundeb e SUS. A <strong>Receita Corrente Líquida (RCL)</strong> desconta os 20% legais do Fundeb sobre FPM, ICMS e IPVA.</li>
+    <li><strong>Efeito Bola de Neve:</strong> Toda obra construída e todo programa ativado cria <strong>Folha de Pessoal</strong> e <strong>Custeio Operacional</strong> mensais permanentes.</li>
+  </ul>
+
+  <h3>4.2 Limites da LRF (Pessoal / RCL)</h3>
+  <table>
+    <thead>
+      <tr>
+        <th>Faixa (% da RCL)</th>
+        <th>Status LRF</th>
+        <th>Comportamento no Jogo</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Abaixo de 48,6%</td>
+        <td><strong>Normal</strong></td>
+        <td>Gestão regular; todas as opções de pessoal e investimentos liberadas.</td>
+      </tr>
+      <tr>
+        <td>48,6% a 51,2%</td>
+        <td><strong>Alerta</strong></td>
+        <td>Alerta preventivo do Tribunal de Contas para conter o avanço da folha.</td>
+      </tr>
+      <tr>
+        <td>51,3% a 53,9%</td>
+        <td><strong>Prudencial</strong></td>
+        <td>Veda automaticamente reajustes salariais, criação de cargos e novos concursos na LDO.</td>
+      </tr>
+      <tr>
+        <td>54,0% ou mais</td>
+        <td><strong>Excedido</strong></td>
+        <td>Bloqueia crédito, gera infração no TCE e reduz mensalmente Aprovação e Apoio na Câmara.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3>4.3 Mínimos Constitucionais (15% Saúde e 25% Educação) e Programas Finalísticos</h3>
+  <ul>
+    <li><strong>Cumprimento via Obras ou Custeio Finalístico:</strong> Além de hospitais, UBS, creches e escolas físicas, o prefeito pode ativar <strong>6 programas finalísticos contínuos</strong> na aba <em>Políticas Públicas</em> que computam <strong>100%</strong> nos pisos constitucionais da Saúde (Art. 198 CF) e Educação / MDE (Art. 212 CF):</li>
+    <li><strong>Saúde (15%):</strong> <em>Farmácia Básica &amp; Medicamentos de Alto Custo</em>, <em>Campanhas de Prevenção &amp; Vigilância Epidemiológica</em> (também reduz drasticamente a chance de surtos sanitários) e <em>Mutirão de Exames e Cirurgias Eletivas</em>.</li>
+    <li><strong>Educação (25% MDE):</strong> <em>Programa de Reforço Escolar e Contraturno</em>, <em>Inclusão Escolar e Atendimento Especializado (AEE)</em> e <em>Avaliação Diagnóstica &amp; Formação Docente</em>.</li>
+    <li><strong>3 Níveis de Intensidade Ajustáveis:</strong> Cada um desses 6 programas permite escolher entre <strong>Básico (1,0&times;)</strong>, <strong>Intermediário (1,65&times;)</strong> e <strong>Pleno (2,35&times;)</strong>, ajustando o custeio mensal, a aprovação popular e exibindo a contribuição percentual exata (+X,X%) tanto na aba <em>LOA &amp; Fiscal</em> quanto em <em>Políticas Públicas</em>.</li>
+    <li><strong>Auditoria Anual do TCE:</strong> No encerramento do mês 12, contas regulares (Saúde &ge; 15%, Educação &ge; 25% e LRF &lt; 54%) rendem +5% Câmara e +3% Aprovação; contas irregulares geram apontamento no TCE e penalidades políticas.</li>
+  </ul>
+
+  <h2>5. Ciclo Orçamentário e Prazos Constitucionais (PPA &rarr; LDO &rarr; LOA)</h2>
+
+  <h3>5.1 Calendário Constitucional Obrigatório</h3>
+  <table>
+    <thead>
+      <tr>
+        <th>Peça Orçamentária</th>
+        <th>Prazo Legal</th>
+        <th>Consequência de Perder o Prazo</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>LDO</strong> (Diretrizes Orçamentárias)</td>
+        <td>Até <strong>Abril (Mês 4)</strong> de cada ano</td>
+        <td>&minus;4% de Apoio na Câmara e imposição automática de LDO restritiva padrão (vetando concursos, reajustes e prioridades).</td>
+      </tr>
+      <tr>
+        <td><strong>PPA</strong> (Novo Plano Plurianual)</td>
+        <td>Até <strong>Agosto (Mês 8) do Ano 1</strong></td>
+        <td>Infração no TCE, &minus;6% de Apoio na Câmara e suspensão do desconto de planejamento (+35% nas obras) até regularização; sem aprovação até dezembro, o Ano 2 inicia em PPA Emergencial.</td>
+      </tr>
+      <tr>
+        <td><strong>LOA</strong> (Orçamento Anual)</td>
+        <td>Até <strong>Outubro (Mês 10)</strong> de cada ano</td>
+        <td>&minus;5% na Câmara, alerta no TCE e entrada em <strong>Regime de Duodécimos</strong> no ano seguinte (bloqueando novas obras até aprovar a LOA tardia).</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3>5.2 Elaboração do PPA (Ano 1), 7 Decisões da LDO e LOA</h3>
+  <ul>
+    <li><strong>Elaboração do Novo PPA:</strong> No Ano 1, o prefeito executa o PPA herdado enquanto monta seu próprio PPA (vigência nos Anos 2, 3 e 4 + Ano 1 seguinte), escolhendo quantidades exatas de obras por porte e quais programas contínuos incluirá. O custo total não pode superar em mais de <strong>15%</strong> a projeção de receita de investimentos para os 4 anos.</li>
+    <li><strong>7 Decisões da LDO:</strong> (1) Até 3 dimensões prioritárias; (2) Metas de Resultado Primário e limite da Dívida Consolidada; (3) Ordem de Contingenciamento (1º ao 5º corte em frustração de receita); (4) Transferências voluntárias a ONGs; (5) Reajuste salarial, criação de cargos e concurso público (vetar concurso deixa novos prédios com 55% de equipe); (6) Planta Genérica do IPTU (+24%) e Incentivo de ISS com compensação obrigatória (Art. 14 LRF); (7) Emendas Parlamentares Impositivas (1,2% a 2,0% da RCL).</li>
+    <li><strong>LOA e Cascata Orçamentária:</strong> Mostra em tempo real a rigidez do orçamento anualizado, o impacto dos programas finalísticos nos pisos constitucionais e a margem livre de investimento.</li>
+  </ul>
+
+  <h2>6. Governabilidade (Popularidade &rarr; Câmara) e Gabinete de Crise</h2>
+
+  <h3>6.1 Efeito da Aprovação Popular na Câmara</h3>
+  <ul>
+    <li><strong>Prefeito Popular (&ge; 65%):</strong> +15% de chance nas votações na Câmara, metade do desgaste em projetos polêmicos e menor rigor em apontamentos.</li>
+    <li><strong>Popularidade Estável (45% a 64%):</strong> Votações seguem o apoio base da Câmara e o equilíbrio fiscal.</li>
+    <li><strong>Prefeito Impopular (&lt; 45%):</strong> Erosão automática de &minus;2%/mês no Apoio na Câmara, &minus;20% de chance em votações e rigor em dobro no TCE. Elevar Emendas Impositivas na LDO (1,8% a 2,0%) ajuda a recompor governabilidade.</li>
+  </ul>
+
+  <h3>6.2 Desafios Dinâmicos e Modal de Gabinete de Crise</h3>
+  <p>
+    Ao longo dos 48 meses de mandato, o motor de crises monitora a sazonalidade e as vulnerabilidades reais do município, abrindo o <strong>Gabinete de Crise</strong> com 3 alternativas estratégicas (mostrando custo de caixa/crédito extraordinário, impacto na LRF, Aprovação Popular e Apoio na Câmara):
+  </p>
+  <ol>
+    <li><strong>Chuvas Torrenciais e Alagamentos:</strong> Disparado na estação chuvosa quando há muitas ruas locais estreitas e baixa drenagem/esgoto.</li>
+    <li><strong>Surto Epidemiológico / Crise de Saneamento:</strong> Disparado quando o crescimento populacional supera o saneamento e a saúde; ativar <em>Vigilância Epidemiológica</em> reduz drasticamente a probabilidade.</li>
+    <li><strong>Greve dos Servidores (Saúde ou Educação):</strong> Disparado por longos períodos sem reajuste salarial na LDO ou equipamentos operando com déficit de equipe.</li>
+    <li><strong>Protestos nos Bairros por Falta de Serviços:</strong> Disparado quando bairros residenciais crescem sem acesso adequado a saúde, educação, água ou esgoto.</li>
+    <li><strong>Queda Brusca de Arrecadação (Choque Econômico):</strong> Reduz temporariamente os repasses de FPM e ICMS, testando na prática a ordem de contingenciamento configurada na LDO.</li>
+    <li><strong>Pressão Política / CPI na Câmara:</strong> Disparado quando o Apoio na Câmara cai abaixo de 32% ou acumulam-se infrações no TCE.</li>
+  </ol>
+
+  <h2>7. Dicas de Jogo, Encerramento do Mandato e Vitória</h2>
+  <ul>
+    <li><strong>Dicas Contextuais de Jogo:</strong> Ao abrir pela primeira vez cada aba do Gabinete (<em>LOA &amp; Fiscal</em>, <em>PPA</em>, <em>LDO</em> e <em>Políticas Públicas</em>), o jogo exibe um tutorial curto explicando o impacto fiscal prático daquela tela, podendo ser reaberto a qualquer momento pelo botão <strong>Dicas</strong>.</li>
+    <li><strong>Reeleição Conquistada (Vitória Plena):</strong> Concluir o mês 12 do Ano 4 com <strong>Aprovação Popular &ge; 55%</strong>, pelo menos <strong>3 anos com contas aprovadas pelo TCE</strong> e <strong>LRF diferente de Excedido</strong>.</li>
+    <li><strong>Mandato Concluído:</strong> Completar os 4 anos exibindo o relatório final de desempenho urbano e fiscal.</li>
+    <li><strong>Mandato Interrompido (Impeachment):</strong> Ocorre antes do término dos 4 anos se o <strong>Apoio na Câmara cair para 8% ou menos</strong> somado a <strong>3 ou mais infrações registradas pelo TCE</strong>.</li>
+  </ul>
+
+</body>
+</html>

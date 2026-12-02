@@ -62,6 +62,22 @@ function worldToTile(wx: number, wy: number): [number, number] {
   return [gx, gy];
 }
 
+const MIN_ZOOM = 0.34;
+const MAX_ZOOM = 2.2;
+const STARTER_CENTER_X = 15.5;
+const STARTER_CENTER_Y = 16;
+
+function clampCameraPosition(camX: number, camY: number): [number, number] {
+  // World diamond spans roughly x: [-GRID_SIZE*TILE_W/2, +GRID_SIZE*TILE_W/2], y: [0, GRID_SIZE*TILE_H]
+  const maxAbsX = (GRID_SIZE * TILE_W) / 2 + 120;
+  const minCamY = -(GRID_SIZE * TILE_H + 140);
+  const maxCamY = 140;
+  return [
+    Math.max(-maxAbsX, Math.min(maxAbsX, camX)),
+    Math.max(minCamY, Math.min(maxCamY, camY)),
+  ];
+}
+
 function drawDiamond(
   ctx: CanvasRenderingContext2D,
   cx: number,
@@ -275,26 +291,27 @@ function drawRoadOrBridge(
   }
 }
 
+function getServiceCoverageColor(value: number): string {
+  if (value >= 70) return 'rgba(16, 185, 129, 0.50)'; // Plenamente Atendido (#10b981)
+  if (value >= 40) return 'rgba(234, 179, 8, 0.46)'; // Cobertura Moderada (#eab308)
+  if (value >= 1) return 'rgba(249, 115, 22, 0.44)'; // Cobertura Baixa (#f97316)
+  return 'rgba(239, 68, 68, 0.36)'; // Sem Cobertura (#ef4444)
+}
+
 function getOverlayColor(overlay: MapOverlay, tile: TileData): string | null {
   if (overlay === 'normal' || tile.terrain === 'river') return null;
-  if (overlay === 'saude') {
-    const v = tile.healthCoverage;
-    if (v >= 70) return 'rgba(16, 185, 129, 0.46)';
-    if (v >= 35) return 'rgba(250, 204, 21, 0.44)';
-    return 'rgba(244, 63, 94, 0.34)';
-  }
-  if (overlay === 'educacao') {
-    const v = tile.educationCoverage;
-    if (v >= 70) return 'rgba(14, 165, 233, 0.48)';
-    if (v >= 35) return 'rgba(250, 204, 21, 0.44)';
-    return 'rgba(249, 115, 22, 0.34)';
-  }
+  if (overlay === 'saude') return getServiceCoverageColor(tile.healthCoverage);
+  if (overlay === 'educacao') return getServiceCoverageColor(tile.educationCoverage);
+  if (overlay === 'agua') return getServiceCoverageColor(tile.waterCoverage);
+  if (overlay === 'esgoto') return getServiceCoverageColor(tile.sewageCoverage);
+  if (overlay === 'energia') return getServiceCoverageColor(tile.energyCoverage);
+  if (overlay === 'lazer') return getServiceCoverageColor(tile.leisureCoverage);
   if (overlay === 'iptu') {
     const v = tile.landValue;
-    if (v >= 70) return 'rgba(124, 58, 237, 0.5)';
-    if (v >= 45) return 'rgba(245, 158, 11, 0.45)';
-    if (v >= 25) return 'rgba(56, 189, 248, 0.34)';
-    return 'rgba(148, 163, 184, 0.25)';
+    if (v >= 72) return 'rgba(99, 102, 241, 0.54)'; // Alto Padrão (#6366f1)
+    if (v >= 48) return 'rgba(245, 158, 11, 0.48)'; // Valorizado (#f59e0b)
+    if (v >= 26) return 'rgba(20, 184, 166, 0.44)'; // Médio (#14b8a6)
+    return 'rgba(186, 230, 253, 0.54)'; // Baixo Valor (#bae6fd)
   }
   return null;
 }
@@ -345,14 +362,14 @@ export const IsometricMapCanvas: React.FC<IsometricMapCanvasProps> = ({
     if (!cameraCommand) return;
     const cam = cameraRef.current;
     if (cameraCommand.type === 'zoomIn') {
-      cam.zoom = Math.min(2.1, cam.zoom * 1.2);
+      cam.zoom = Math.min(MAX_ZOOM, cam.zoom * 1.2);
     } else if (cameraCommand.type === 'zoomOut') {
-      cam.zoom = Math.max(0.55, cam.zoom / 1.2);
+      cam.zoom = Math.max(MIN_ZOOM, cam.zoom / 1.2);
     } else if (cameraCommand.type === 'center') {
-      const [wx, wy] = tileToWorld(9.5, 10);
+      const [wx, wy] = tileToWorld(STARTER_CENTER_X, STARTER_CENTER_Y);
       cam.x = -wx;
       cam.y = -wy;
-      cam.zoom = window.innerWidth < 768 ? 0.85 : 1.1;
+      cam.zoom = window.innerWidth < 768 ? 0.72 : 0.96;
     }
   }, [cameraCommand]);
 
@@ -389,10 +406,10 @@ export const IsometricMapCanvas: React.FC<IsometricMapCanvasProps> = ({
     if (!ctx) return;
 
     const centerOnStarterCity = () => {
-      const [wx, wy] = tileToWorld(9.5, 10);
+      const [wx, wy] = tileToWorld(STARTER_CENTER_X, STARTER_CENTER_Y);
       cameraRef.current.x = -wx;
       cameraRef.current.y = -wy;
-      cameraRef.current.zoom = window.innerWidth < 768 ? 0.8 : 1.08;
+      cameraRef.current.zoom = window.innerWidth < 768 ? 0.72 : 0.96;
       cameraRef.current.initialized = true;
     };
 
@@ -431,7 +448,7 @@ export const IsometricMapCanvas: React.FC<IsometricMapCanvasProps> = ({
         return;
       }
 
-      const desiredCount = Math.min(26, Math.max(6, Math.floor(roadTiles.length / 4)));
+      const desiredCount = Math.min(38, Math.max(8, Math.floor(roadTiles.length / 4)));
 
       // Remove vehicles that are no longer on road tiles
       vehiclesRef.current = vehiclesRef.current.filter(
@@ -507,7 +524,10 @@ export const IsometricMapCanvas: React.FC<IsometricMapCanvasProps> = ({
 
       // Gentle live camera pan during Title Menu
       if (state.phase === 'TITLE_MENU') {
-        const [wx, wy] = tileToWorld(9.5 + Math.sin(elapsed * 0.18) * 1.4, 10 + Math.cos(elapsed * 0.14) * 1.1);
+        const [wx, wy] = tileToWorld(
+          STARTER_CENTER_X + Math.sin(elapsed * 0.18) * 1.6,
+          STARTER_CENTER_Y + Math.cos(elapsed * 0.14) * 1.3
+        );
         cameraRef.current.x = -wx + (viewW > 900 ? 110 : 0);
         cameraRef.current.y = -wy;
       }
@@ -676,9 +696,17 @@ export const IsometricMapCanvas: React.FC<IsometricMapCanvasProps> = ({
               0,
               Math.PI * 2
             );
-            ctx.fillStyle = check.valid ? 'rgba(14, 165, 233, 0.11)' : 'rgba(244, 63, 94, 0.08)';
+            ctx.fillStyle = !check.valid
+              ? 'rgba(244, 63, 94, 0.08)'
+              : check.inPpa
+                ? 'rgba(14, 165, 233, 0.11)'
+                : 'rgba(245, 158, 11, 0.11)';
             ctx.fill();
-            ctx.strokeStyle = check.valid ? 'rgba(2, 132, 199, 0.55)' : 'rgba(225, 29, 72, 0.45)';
+            ctx.strokeStyle = !check.valid
+              ? 'rgba(225, 29, 72, 0.45)'
+              : check.inPpa
+                ? 'rgba(2, 132, 199, 0.55)'
+                : 'rgba(217, 119, 6, 0.55)';
             ctx.lineWidth = 1.4;
             ctx.setLineDash([5, 4]);
             ctx.stroke();
@@ -688,8 +716,12 @@ export const IsometricMapCanvas: React.FC<IsometricMapCanvasProps> = ({
             ctx,
             hx,
             hy,
-            check.valid ? 'rgba(34, 197, 94, 0.38)' : 'rgba(239, 68, 68, 0.4)',
-            check.valid ? '#15803d' : '#dc2626',
+            !check.valid
+              ? 'rgba(239, 68, 68, 0.4)'
+              : check.inPpa
+                ? 'rgba(34, 197, 94, 0.38)'
+                : 'rgba(245, 158, 11, 0.4)',
+            !check.valid ? '#dc2626' : check.inPpa ? '#15803d' : '#d97706',
             2
           );
         } else if (curTool === 'bulldoze') {
@@ -786,8 +818,12 @@ export const IsometricMapCanvas: React.FC<IsometricMapCanvasProps> = ({
         drag.moved = true;
       }
       if (drag.moved) {
-        cameraRef.current.x = drag.camStartX + dx / cameraRef.current.zoom;
-        cameraRef.current.y = drag.camStartY + dy / cameraRef.current.zoom;
+        const [cx, cy] = clampCameraPosition(
+          drag.camStartX + dx / cameraRef.current.zoom,
+          drag.camStartY + dy / cameraRef.current.zoom
+        );
+        cameraRef.current.x = cx;
+        cameraRef.current.y = cy;
       }
     }
     const t = getTileFromClientPos(e.clientX, e.clientY);
@@ -808,7 +844,7 @@ export const IsometricMapCanvas: React.FC<IsometricMapCanvasProps> = ({
   const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
     if (gameState.phase !== 'PLAYING') return;
     const factor = e.deltaY < 0 ? 1.1 : 0.91;
-    cameraRef.current.zoom = Math.max(0.55, Math.min(2.2, cameraRef.current.zoom * factor));
+    cameraRef.current.zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, cameraRef.current.zoom * factor));
   };
 
   // Touch handlers (pan + pinch zoom + tap)
@@ -846,8 +882,12 @@ export const IsometricMapCanvas: React.FC<IsometricMapCanvasProps> = ({
       const dy = t.clientY - drag.startY;
       if (Math.hypot(dx, dy) > 8) drag.moved = true;
       if (drag.moved) {
-        cameraRef.current.x = drag.camStartX + dx / cameraRef.current.zoom;
-        cameraRef.current.y = drag.camStartY + dy / cameraRef.current.zoom;
+        const [cx, cy] = clampCameraPosition(
+          drag.camStartX + dx / cameraRef.current.zoom,
+          drag.camStartY + dy / cameraRef.current.zoom
+        );
+        cameraRef.current.x = cx;
+        cameraRef.current.y = cy;
       }
     } else if (e.touches.length === 2 && drag.pinchDist > 0) {
       const dist = Math.hypot(
@@ -855,7 +895,7 @@ export const IsometricMapCanvas: React.FC<IsometricMapCanvasProps> = ({
         e.touches[0].clientY - e.touches[1].clientY
       );
       const scale = dist / drag.pinchDist;
-      cameraRef.current.zoom = Math.max(0.55, Math.min(2.2, drag.pinchZoom * scale));
+      cameraRef.current.zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, drag.pinchZoom * scale));
     }
   };
 
